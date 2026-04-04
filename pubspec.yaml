@@ -1,0 +1,69 @@
+name: furry_diary
+description: Aplikacja do monitorowania zdrowia zwierząt domowych.
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+
+  # Firebase
+  firebase_core: ^3.6.0
+  firebase_auth: ^5.3.1
+  cloud_firestore: ^5.4.4
+  firebase_storage: ^12.3.2
+  firebase_messaging: ^15.1.3
+
+  # State management
+  flutter_riverpod: ^2.5.1
+  riverpod_annotation: ^2.3.5
+
+  # Navigation
+  go_router: ^14.2.7
+
+  # Camera / QR / zdjęcia
+  mobile_scanner: ^5.2.3
+  image_picker: ^1.1.2
+
+  # Kalendarz
+  table_calendar: ^3.1.2
+
+  # Powiadomienia lokalne
+  flutter_local_notifications: ^17.2.2
+
+  # Modele / utils
+  intl: ^0.20.2
+  equatable: ^2.0.5
+  uuid: ^4.4.2
+  timezone: ^0.9.4
+  shared_preferences: ^2.3.2
+  cached_network_image: ^3.4.1
+  fl_chart: ^0.69.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  build_runner: ^2.4.12
+  riverpod_generator: ^2.4.3
+  custom_lint: ^0.6.4
+  riverpod_lint: ^2.3.10
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+  generate: true
+
+  assets:
+    - assets/images/species/
+
+  # fonts:
+  #   - family: Nunito
+  #     fonts:
+  #       - asset: assets/fonts/Nunito-Regular.ttf
+  #       - asset: assets/fonts/Nunito-Bold.ttf
+  #         weight: 700

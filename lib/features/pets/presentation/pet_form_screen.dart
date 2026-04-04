@@ -1,0 +1,336 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
+
+import '../../../core/router/app_router.dart';
+import '../../../core/services/storage_service.dart';
+import '../../../l10n/app_localizations.dart';
+import '../../auth/data/auth_repository.dart';
+import '../data/pet_repository.dart';
+import '../domain/pet_model.dart';
+import '../domain/pet_sex.dart';
+import '../domain/pet_species.dart';
+
+final _petForEditProvider =
+    StreamProvider.family<Pet?, String?>((ref, petId) {
+  if (petId == null) return Stream.value(null);
+  return ref.watch(petRepositoryProvider).watchPet(petId);
+});
+
+class PetFormScreen extends ConsumerStatefulWidget {
+  const PetFormScreen({super.key, this.petId});
+
+  final String? petId;
+
+  @override
+  ConsumerState<PetFormScreen> createState() => _PetFormScreenState();
+}
+
+class _PetFormScreenState extends ConsumerState<PetFormScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _nameCtrl = TextEditingController();
+  final _breedCtrl = TextEditingController();
+  final _colorCtrl = TextEditingController();
+  final _coatTypeCtrl = TextEditingController();
+  final _marksCtrl = TextEditingController();
+  final _chipCtrl = TextEditingController();
+
+  PetSpecies _species = PetSpecies.cat;
+  PetSex? _sex;
+  DateTime? _birthDate;
+  String? _existingPhotoUrl;
+  File? _newPhotoFile;
+  bool _loading = false;
+  bool _populated = false;
+
+  bool get _isEditing => widget.petId != null;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _breedCtrl.dispose();
+    _colorCtrl.dispose();
+    _coatTypeCtrl.dispose();
+    _marksCtrl.dispose();
+    _chipCtrl.dispose();
+    super.dispose();
+  }
+
+  void _populateFromPet(Pet pet) {
+    _nameCtrl.text = pet.name;
+    _breedCtrl.text = pet.breed ?? '';
+    _colorCtrl.text = pet.color ?? '';
+    _coatTypeCtrl.text = pet.coatType ?? '';
+    _marksCtrl.text = pet.distinguishingMarks ?? '';
+    _chipCtrl.text = pet.chipNumber ?? '';
+    _species = pet.species;
+    _sex = pet.sex;
+    _birthDate = pet.birthDate;
+    _existingPhotoUrl = pet.photoUrl;
+  }
+
+  Future<void> _pickPhoto() async {
+    final picker = ImagePicker();
+    final picked = await picker.pickImage(
+        source: ImageSource.gallery, imageQuality: 80);
+    if (picked != null) setState(() => _newPhotoFile = File(picked.path));
+  }
+
+  String? _nullIfEmpty(String value) =>
+      value.trim().isEmpty ? null : value.trim();
+
+  Future<void> _submit(AppLocalizations l10n) async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() => _loading = true);
+
+    try {
+      final repo = ref.read(petRepositoryProvider);
+      final userId = ref.read(authRepositoryProvider).currentUser?.uid;
+      if (userId == null) throw StateError('User not authenticated');
+
+      String? photoUrl = _existingPhotoUrl;
+      if (_newPhotoFile != null) {
+        photoUrl = await StorageService.instance.uploadPetPhoto(
+          userId: userId!,
+          imageFile: _newPhotoFile!,
+        );
+      }
+
+      if (_isEditing) {
+        final current = await ref
+            .read(petRepositoryProvider)
+            .watchPet(widget.petId!)
+            .first;
+        if (current != null) {
+          await repo.updatePet(current.copyWith(
+            name: _nameCtrl.text.trim(),
+            species: _species,
+            photoUrl: photoUrl,
+            birthDate: _birthDate,
+            sex: _sex,
+            breed: _nullIfEmpty(_breedCtrl.text),
+            color: _nullIfEmpty(_colorCtrl.text),
+            coatType: _nullIfEmpty(_coatTypeCtrl.text),
+            distinguishingMarks: _nullIfEmpty(_marksCtrl.text),
+            chipNumber: _nullIfEmpty(_chipCtrl.text),
+          ));
+        }
+      } else {
+        await repo.addPet(
+          name: _nameCtrl.text.trim(),
+          species: _species,
+          photoUrl: photoUrl,
+          birthDate: _birthDate,
+          sex: _sex,
+          breed: _nullIfEmpty(_breedCtrl.text),
+          color: _nullIfEmpty(_colorCtrl.text),
+          coatType: _nullIfEmpty(_coatTypeCtrl.text),
+          distinguishingMarks: _nullIfEmpty(_marksCtrl.text),
+          chipNumber: _nullIfEmpty(_chipCtrl.text),
+        );
+      }
+
+      if (mounted) context.pop();
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+
+    if (_isEditing) {
+      ref.listen(_petForEditProvider(widget.petId), (_, next) {
+        next.whenData((pet) {
+          if (pet != null && !_populated) {
+            setState(() {
+              _populateFromPet(pet);
+              _populated = true;
+            });
+          }
+        });
+      });
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+            _isEditing ? l10n.petFormEditTitle : l10n.petFormAddTitle),
+      ),
+      body: Form(
+        key: _formKey,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            // Zdjęcie
+            Center(
+              child: GestureDetector(
+                onTap: _pickPhoto,
+                child: CircleAvatar(
+                  radius: 56,
+                  backgroundImage: _newPhotoFile != null
+                      ? FileImage(_newPhotoFile!) as ImageProvider
+                      : (_existingPhotoUrl != null
+                          ? NetworkImage(_existingPhotoUrl!)
+                          : null),
+                  child: (_newPhotoFile == null && _existingPhotoUrl == null)
+                      ? const Icon(Icons.add_a_photo, size: 32)
+                      : null,
+                ),
+              ),
+            ),
+            const SizedBox(height: 24),
+
+            // Imię
+            TextFormField(
+              controller: _nameCtrl,
+              textCapitalization: TextCapitalization.sentences,
+              maxLength: 50,
+              decoration: InputDecoration(labelText: l10n.petFieldName),
+              validator: (v) =>
+                  (v == null || v.trim().isEmpty) ? '!' : null,
+            ),
+            const SizedBox(height: 16),
+
+            // Gatunek
+            DropdownButtonFormField<PetSpecies>(
+              value: _species,
+              decoration: InputDecoration(labelText: l10n.petFieldSpecies),
+              items: PetSpecies.values
+                  .map((s) => DropdownMenuItem(
+                        value: s,
+                        child: Text(s.label(l10n)),
+                      ))
+                  .toList(),
+              onChanged: (v) => setState(() => _species = v!),
+            ),
+            const SizedBox(height: 16),
+
+            // Data urodzenia
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(l10n.petFieldBirthDate),
+              subtitle: _birthDate != null
+                  ? Text(_birthDate!.toLocal().toString().split(' ')[0])
+                  : null,
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_birthDate != null)
+                    IconButton(
+                      icon: const Icon(Icons.clear, size: 18),
+                      onPressed: () => setState(() => _birthDate = null),
+                    ),
+                  const Icon(Icons.calendar_today_outlined),
+                ],
+              ),
+              onTap: () async {
+                final picked = await showDatePicker(
+                  context: context,
+                  initialDate: _birthDate ?? DateTime.now(),
+                  firstDate: DateTime(2000),
+                  lastDate: DateTime.now(),
+                );
+                if (picked != null) setState(() => _birthDate = picked);
+              },
+            ),
+            const Divider(height: 1),
+            const SizedBox(height: 16),
+
+            // Płeć
+            DropdownButtonFormField<PetSex?>(
+              value: _sex,
+              decoration: InputDecoration(labelText: l10n.petFieldSex),
+              items: [
+                const DropdownMenuItem(value: null, child: Text('—')),
+                ...PetSex.values.map((s) => DropdownMenuItem(
+                      value: s,
+                      child: Text(s.label(l10n)),
+                    )),
+              ],
+              onChanged: (v) => setState(() => _sex = v),
+            ),
+            const SizedBox(height: 16),
+
+            // Rasa
+            TextFormField(
+              controller: _breedCtrl,
+              maxLength: 50,
+              decoration: InputDecoration(labelText: l10n.petFieldBreed),
+            ),
+            const SizedBox(height: 16),
+
+            // Maść
+            TextFormField(
+              controller: _colorCtrl,
+              maxLength: 50,
+              decoration: InputDecoration(labelText: l10n.petFieldColor),
+            ),
+            const SizedBox(height: 16),
+
+            // Rodzaj włosa
+            TextFormField(
+              controller: _coatTypeCtrl,
+              maxLength: 50,
+              decoration:
+                  InputDecoration(labelText: l10n.petFieldCoatType),
+            ),
+            const SizedBox(height: 16),
+
+            // Znaki szczególne
+            TextFormField(
+              controller: _marksCtrl,
+              maxLines: 3,
+              maxLength: 500,
+              decoration: InputDecoration(
+                  labelText: l10n.petFieldDistinguishingMarks),
+            ),
+            const SizedBox(height: 16),
+
+            // Numer mikroczipa
+            Row(
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    controller: _chipCtrl,
+                    decoration: InputDecoration(
+                        labelText: l10n.petFieldChipNumber),
+                    keyboardType: TextInputType.number,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                IconButton.outlined(
+                  icon: const Icon(Icons.qr_code_scanner),
+                  tooltip: l10n.petScanChip,
+                  onPressed: () async {
+                    final result =
+                        await context.push<String>(AppRoutes.chipScanner);
+                    if (result != null) {
+                      setState(() => _chipCtrl.text = result);
+                    }
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: 32),
+
+            FilledButton(
+              onPressed: _loading ? null : () => _submit(l10n),
+              child: _loading
+                  ? const SizedBox(
+                      height: 20,
+                      width: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Text(l10n.commonSave),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

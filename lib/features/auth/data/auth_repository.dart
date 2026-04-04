@@ -1,0 +1,39 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:riverpod_annotation/riverpod_annotation.dart';
+
+part 'auth_repository.g.dart';
+
+@riverpod
+// ignore: deprecated_member_use_from_same_package
+AuthRepository authRepository(AuthRepositoryRef ref) => AuthRepository();
+
+class AuthRepository {
+  final _auth = FirebaseAuth.instance;
+
+  User? get currentUser => _auth.currentUser;
+
+  Stream<User?> authStateChanges() => _auth.authStateChanges();
+
+  Future<UserCredential> signIn({
+    required String email,
+    required String password,
+  }) =>
+      _auth.signInWithEmailAndPassword(email: email, password: password);
+
+  Future<UserCredential> register({
+    required String email,
+    required String password,
+  }) =>
+      _auth.createUserWithEmailAndPassword(email: email, password: password);
+
+  Future<void> sendPasswordResetEmail(String email) =>
+      _auth.sendPasswordResetEmail(email: email);
+
+  Future<void> signOut() async {
+    await _auth.signOut();
+    // Wyczyść lokalny cache Firestore — zapobiega dostępowi do danych
+    // poprzedniego użytkownika na urządzeniu współdzielonym.
+    await FirebaseFirestore.instance.clearPersistence();
+  }
+}
