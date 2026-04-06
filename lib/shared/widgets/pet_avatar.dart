@@ -41,7 +41,8 @@ class PetAvatar extends StatelessWidget {
   static Color _speciesColor(PetSpecies species) => switch (species) {
         PetSpecies.cat => const Color(0xFF3D7DD8),    // blue
         PetSpecies.dog => const Color(0xFF4CAF82),    // teal green
-        PetSpecies.rabbit => const Color(0xFFE07B54), // terra cotta
-        PetSpecies.other => const Color(0xFF78909C),  // blue grey
+        PetSpecies.rabbit => const Color(0xFFE07B54),  // terra cotta
+        PetSpecies.hamster => const Color(0xFFD4A843), // amber
+        PetSpecies.other => const Color(0xFF78909C),   // blue grey
       };
 }

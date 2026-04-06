@@ -16,7 +16,7 @@ class EventBadge extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       decoration: BoxDecoration(
         color: _color(context).withValues(alpha: 0.15),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(6),
       ),
       child: Text(
         type.label(l10n),
@@ -29,13 +29,5 @@ class EventBadge extends StatelessWidget {
     );
   }
 
-  Color _color(BuildContext context) => switch (type) {
-        EventType.vet => Colors.red,
-        EventType.medication => Colors.orange,
-        EventType.vaccination => Colors.blue,
-        EventType.procedure => Colors.purple,
-        EventType.deworming => Colors.teal,
-        EventType.grooming => Colors.pink,
-        EventType.other => Theme.of(context).colorScheme.outline,
-      };
+  Color _color(BuildContext context) => type.color;
 }

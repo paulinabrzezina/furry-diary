@@ -6,6 +6,7 @@ import '../../features/auth/presentation/login_screen.dart';
 import '../../features/auth/presentation/register_screen.dart';
 import '../../features/events/presentation/calendar_screen.dart';
 import '../../features/events/domain/event_model.dart';
+import '../../features/events/presentation/event_detail_screen.dart';
 import '../../features/events/presentation/event_form_screen.dart';
 import '../../features/home/presentation/home_screen.dart';
 import '../../features/pets/presentation/chip_scanner_screen.dart';
@@ -26,9 +27,10 @@ abstract final class AppRoutes {
   static const petAdd = '/pets/add';
   static const petDetail = '/pets/:petId';
   static const petEdit = '/pets/:petId/edit';
-  static const chipScanner = '/pets/chip-scanner';
+  static const chipScanner = '/chip-scanner';
   static const calendar = '/calendar';
   static const eventAdd = '/events/add';
+  static const eventDetail = '/events/:eventId';
   static const eventEdit = '/events/:eventId/edit';
   static const settings = '/settings';
 }
@@ -99,11 +101,17 @@ GoRouter appRouter(AppRouterRef ref) {
             PetFormScreen(petId: state.pathParameters['petId']),
       ),
       GoRoute(
-        path: AppRoutes.chipScanner,
+        path: AppRoutes.chipScanner,  // /chip-scanner
         builder: (_, __) => const ChipScannerScreen(),
       ),
 
       // Wydarzenia
+      GoRoute(
+        path: AppRoutes.eventDetail,
+        builder: (_, state) => EventDetailScreen(
+          event: state.extra as PetEvent,
+        ),
+      ),
       GoRoute(
         path: AppRoutes.eventAdd,
         builder: (_, state) => EventFormScreen(

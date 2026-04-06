@@ -7,38 +7,63 @@ import '../../../core/providers/locale_provider.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/utils/date_utils.dart';
 import '../../../l10n/app_localizations.dart';
+import '../../../shared/widgets/event_tile.dart';
 import '../data/event_repository.dart';
 import '../domain/event_model.dart';
 import '../domain/event_type.dart';
 
-// Wybrany dzień — null oznacza że użytkownik jeszcze nie kliknął
-final _selectedDayProvider = StateProvider<DateTime?>((ref) => null);
+// Wybrany dzień — publiczny, używany też przez shell do pre-fill daty w formularzu
+final calendarSelectedDayProvider = StateProvider<DateTime?>((ref) => null);
 
 // Focused day (widok kalendarza) — oddzielny od wybranego
 final _focusedDayProvider = StateProvider<DateTime>((ref) => DateTime.now());
 
-// Markery kalendarza — tylko bieżący miesiąc, odświeżane przy nawigacji
-final _eventsForMonthProvider = StreamProvider.autoDispose<List<PetEvent>>((ref) {
+// Markery kalendarza — zwykłe wydarzenia + wirtualne z szablonów.
+// Szablony pobierane przez wspólny eventTemplatesProvider (1 listener Firestore).
+final _eventsForMonthProvider =
+    StreamProvider.autoDispose<List<PetEvent>>((ref) {
   final focused = ref.watch(_focusedDayProvider);
+  // ref.watch zapewnia, że eventTemplatesProvider jest dzielony z innymi ekranami
+  final templates = ref.watch(eventTemplatesProvider).valueOrNull ?? [];
+  final start = DateTime(focused.year, focused.month);
+  final end = DateTime(focused.year, focused.month + 1);
+
   return ref
       .watch(eventRepositoryProvider)
-      .watchEventsForMonth(focused.year, focused.month);
+      .watchEventsForMonth(focused.year, focused.month)
+      .map((regular) => [
+            ...regular,
+            ...generateVirtualEvents(
+              templates: templates,
+              from: start,
+              to: end.subtract(const Duration(microseconds: 1)),
+            ),
+          ]);
 });
 
 final _eventsForDayProvider =
-    StreamProvider.autoDispose.family<List<PetEvent>, DateTime>((ref, day) =>
-        ref.watch(eventRepositoryProvider).watchEventsForDay(day));
+    StreamProvider.autoDispose.family<List<PetEvent>, DateTime>((ref, day) {
+  final templates = ref.watch(eventTemplatesProvider).valueOrNull ?? [];
+  final start = DateTime(day.year, day.month, day.day);
+  final end = start.add(const Duration(days: 1));
+
+  return ref
+      .watch(eventRepositoryProvider)
+      .watchEventsForDay(day)
+      .map((regular) {
+    final virtual = generateVirtualEvents(
+      templates: templates,
+      from: start,
+      to: end.subtract(const Duration(microseconds: 1)),
+    );
+    final all = [...regular, ...virtual];
+    all.sort((a, b) => a.dateTime.compareTo(b.dateTime));
+    return all;
+  });
+});
 
 /// Kolor markera dla danego typu zdarzenia.
-Color _eventColor(EventType type, BuildContext context) => switch (type) {
-      EventType.vet => Colors.red,
-      EventType.medication => Colors.orange,
-      EventType.vaccination => Colors.blue,
-      EventType.procedure => Colors.purple,
-      EventType.deworming => Colors.teal,
-      EventType.grooming => Colors.pink,
-      EventType.other => Theme.of(context).colorScheme.outline,
-    };
+Color _eventColor(EventType type, BuildContext context) => type.color;
 
 class CalendarScreen extends ConsumerWidget {
   const CalendarScreen({super.key});
@@ -47,19 +72,12 @@ class CalendarScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
     final locale = ref.watch(localeProvider).languageCode;
-    final selectedDay = ref.watch(_selectedDayProvider);
+    final selectedDay = ref.watch(calendarSelectedDayProvider);
     final focusedDay = ref.watch(_focusedDayProvider);
     final allEvents = ref.watch(_eventsForMonthProvider).valueOrNull ?? [];
 
     return Scaffold(
       appBar: AppBar(title: Text(l10n.eventsCalendarTitle)),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () => context.push(
-          '${AppRoutes.eventAdd}'
-          '?date=${(selectedDay ?? DateTime.now()).toIso8601String()}',
-        ),
-        child: const Icon(Icons.add),
-      ),
       body: Column(
         children: [
           TableCalendar<PetEvent>(
@@ -78,7 +96,7 @@ class CalendarScreen extends ConsumerWidget {
                 .toList(),
 
             onDaySelected: (selected, focused) {
-              ref.read(_selectedDayProvider.notifier).state = selected;
+              ref.read(calendarSelectedDayProvider.notifier).state = selected;
               ref.read(_focusedDayProvider.notifier).state = focused;
             },
             onPageChanged: (focused) {
@@ -197,7 +215,7 @@ class _EventsForDay extends ConsumerWidget {
               return ListView.builder(
                 padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
                 itemCount: list.length,
-                itemBuilder: (_, i) => _EventTile(event: list[i]),
+                itemBuilder: (_, i) => AppEventTile(event: list[i]),
               );
             },
           ),
@@ -207,75 +225,3 @@ class _EventsForDay extends ConsumerWidget {
   }
 }
 
-class _EventTile extends ConsumerWidget {
-  const _EventTile({required this.event});
-  final PetEvent event;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final l10n = AppLocalizations.of(context);
-    final color = _eventColor(event.type, context);
-
-    return Card(
-      child: ListTile(
-        leading: GestureDetector(
-          onTap: () => event.isDone
-              ? ref.read(eventRepositoryProvider).markAsUndone(event)
-              : ref.read(eventRepositoryProvider).markAsDone(event),
-          child: Icon(
-            event.isDone ? Icons.check_circle : Icons.circle_outlined,
-            color: event.isDone ? Colors.green : color,
-          ),
-        ),
-        // Kolorowy pasek po lewej stronie kafelka
-        contentPadding: const EdgeInsets.only(left: 12),
-        title: Padding(
-          padding: const EdgeInsets.only(right: 12),
-          child: Row(
-            children: [
-              // Kolorowy pasek
-              Container(
-                width: 4,
-                height: 48,
-                decoration: BoxDecoration(
-                  color: color,
-                  borderRadius: const BorderRadius.only(
-                    topLeft: Radius.circular(4),
-                    bottomLeft: Radius.circular(4),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      event.title,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        decoration: event.isDone
-                            ? TextDecoration.lineThrough
-                            : null,
-                      ),
-                    ),
-                    Text(
-                      '${event.type.label(l10n)} · '
-                      '${AppDateUtils.formatTime(event.dateTime)}',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
-                ),
-              ),
-              const Icon(Icons.chevron_right),
-            ],
-          ),
-        ),
-        onTap: () => context.push(
-          AppRoutes.eventEdit.replaceFirst(':eventId', event.id),
-          extra: event,
-        ),
-      ),
-    );
-  }
-}

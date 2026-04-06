@@ -78,15 +78,25 @@ class PetRepository {
   }
 
   Future<void> deletePet(String petId) async {
-    final events = await _firestore
+    final userDoc = _firestore
         .collection(AppConstants.usersCollection)
-        .doc(_userId)
+        .doc(_userId);
+
+    final events = await userDoc
         .collection(AppConstants.eventsCollection)
+        .where('petId', isEqualTo: petId)
+        .get();
+
+    final weights = await userDoc
+        .collection(AppConstants.weightsCollection)
         .where('petId', isEqualTo: petId)
         .get();
 
     final batch = _firestore.batch();
     for (final doc in events.docs) {
+      batch.delete(doc.reference);
+    }
+    for (final doc in weights.docs) {
       batch.delete(doc.reference);
     }
     batch.delete(_collection.doc(petId));

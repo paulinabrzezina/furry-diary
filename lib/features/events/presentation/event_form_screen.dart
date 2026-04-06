@@ -148,9 +148,37 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
     }
   }
 
-  /// Buduje mapę preparat → choroba na podstawie historii wydarzeń danego typu.
   Future<void> _confirmDelete(
       BuildContext context, AppLocalizations l10n) async {
+    if (_event == null) return;
+    final isPl = l10n.localeName == 'pl';
+
+    // Szablon serii fixed → pokaż 3 opcje
+    if (_event!.isTemplate) {
+      final repo = ref.read(eventRepositoryProvider);
+      await showModalBottomSheet<void>(
+        context: context,
+        builder: (ctx) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.delete_forever_outlined),
+                title: Text(isPl ? 'Usuń całą serię' : 'Delete entire series'),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  await repo.deleteSeries(_event!.id);
+                  if (mounted) context.pop();
+                },
+              ),
+            ],
+          ),
+        ),
+      );
+      return;
+    }
+
+    // Zwykłe wydarzenie — standardowy dialog
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -166,9 +194,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
       ),
     );
     if (confirm == true && mounted) {
-      if (_event != null) {
-        await ref.read(eventRepositoryProvider).deleteEvent(_event!);
-      }
+      await ref.read(eventRepositoryProvider).deleteEvent(_event!);
       if (mounted) context.pop();
     }
   }
@@ -216,10 +242,12 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
             ),
         ],
       ),
-      body: Form(
-        key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
+      body: SafeArea(
+        top: false,
+        child: Form(
+          key: _formKey,
+          child: ListView(
+            padding: const EdgeInsets.all(16),
           children: [
             // Tytuł
             TextFormField(
@@ -384,6 +412,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
           ],
         ),
       ),
+      ),
     );
   }
 }
@@ -406,7 +435,7 @@ class _PickerField extends StatelessWidget {
     final theme = Theme.of(context);
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(6),
       child: InputDecorator(
         decoration: InputDecoration(
           labelText: label,

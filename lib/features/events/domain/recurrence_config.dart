@@ -1,3 +1,4 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:equatable/equatable.dart';
 
 enum RecurrenceType {
@@ -38,39 +39,90 @@ class RecurrenceConfig extends Equatable {
     required this.type,
     required this.interval,
     required this.unit,
-    this.maxOccurrences,
+    this.endDate,
   });
 
   final RecurrenceType type;
   final int interval;
   final RecurrenceUnit unit;
 
-  /// Maks. liczba powtórzeń (tylko dla [RecurrenceType.fixed]). null = bez limitu.
-  final int? maxOccurrences;
+  /// Opcjonalna data końcowa serii (null = bez końca).
+  final DateTime? endDate;
 
-  /// Oblicza następną datę na podstawie bazy (data zdarzenia lub chwila obecna).
-  DateTime nextDate(DateTime base) {
-    return switch (unit) {
-      RecurrenceUnit.hours =>
-        base.add(Duration(hours: interval)),
-      RecurrenceUnit.days =>
-        base.add(Duration(days: interval)),
-      RecurrenceUnit.weeks =>
-        base.add(Duration(days: interval * 7)),
-      RecurrenceUnit.months =>
-        DateTime(base.year, base.month + interval, base.day,
-            base.hour, base.minute),
-      RecurrenceUnit.years =>
-        DateTime(base.year + interval, base.month, base.day,
-            base.hour, base.minute),
-    };
+  /// Klucz daty w formacie YYYY-MM-DD — używany do wyjątków i ukończeń.
+  static String isoDateKey(DateTime date) =>
+      '${date.year}-${date.month.toString().padLeft(2, '0')}-'
+      '${date.day.toString().padLeft(2, '0')}';
+
+  /// Oblicza następną datę na podstawie bazy.
+  DateTime nextDate(DateTime base) => switch (unit) {
+        RecurrenceUnit.hours => base.add(Duration(hours: interval)),
+        RecurrenceUnit.days => base.add(Duration(days: interval)),
+        RecurrenceUnit.weeks => base.add(Duration(days: interval * 7)),
+        RecurrenceUnit.months => DateTime(
+            base.year, base.month + interval, base.day, base.hour, base.minute),
+        RecurrenceUnit.years => DateTime(
+            base.year + interval, base.month, base.day, base.hour, base.minute),
+      };
+
+  /// Generuje wirtualne daty wystąpień w przedziale [from, to].
+  /// Pomija daty z listy [exceptions] (format YYYY-MM-DD).
+  List<DateTime> generateOccurrencesForRange({
+    required DateTime templateDateTime,
+    required DateTime from,
+    required DateTime to,
+    List<String> exceptions = const [],
+  }) {
+    final result = <DateTime>[];
+    var current = templateDateTime;
+
+    // Optymalizacja: dla stałych jednostek czasu matematycznie wyznaczamy
+    // pierwszy krok >= from bez iterowania od początku serii.
+    // Months/years mają nieregularne długości — muszą iterować.
+    if (current.isBefore(from)) {
+      if (unit == RecurrenceUnit.hours ||
+          unit == RecurrenceUnit.days ||
+          unit == RecurrenceUnit.weeks) {
+        final stepSeconds = switch (unit) {
+          RecurrenceUnit.hours => interval * 3600,
+          RecurrenceUnit.days => interval * 86400,
+          RecurrenceUnit.weeks => interval * 7 * 86400,
+          _ => throw StateError('unreachable'),
+        };
+        final diff = from.difference(current).inSeconds;
+        final steps = diff ~/ stepSeconds;
+        current = current.add(Duration(seconds: steps * stepSeconds));
+        // Korekta: możemy być o jeden krok za wcześnie (rounding down)
+        if (current.isBefore(from)) {
+          current = current.add(Duration(seconds: stepSeconds));
+        }
+      } else {
+        // months / years: iteruj krok po kroku
+        while (current.isBefore(from)) {
+          current = nextDate(current);
+          if (endDate != null && current.isAfter(endDate!)) return result;
+        }
+      }
+    }
+
+    // Zbierz wystąpienia w zakresie
+    while (!current.isAfter(to)) {
+      if (endDate != null && current.isAfter(endDate!)) break;
+      if (!exceptions.contains(isoDateKey(current))) {
+        result.add(current);
+      }
+      current = nextDate(current);
+    }
+
+    return result;
   }
 
   Map<String, dynamic> toMap() => {
         'type': type.name,
         'interval': interval,
         'unit': unit.name,
-        'maxOccurrences': maxOccurrences,
+        'endDate':
+            endDate != null ? Timestamp.fromDate(endDate!) : null,
       };
 
   factory RecurrenceConfig.fromMap(Map<String, dynamic> m) => RecurrenceConfig(
@@ -78,11 +130,13 @@ class RecurrenceConfig extends Equatable {
             orElse: () => RecurrenceType.fixed),
         interval: m['interval'] as int,
         unit: RecurrenceUnit.fromString(m['unit'] as String),
-        maxOccurrences: m['maxOccurrences'] as int?,
+        endDate: m['endDate'] != null
+            ? (m['endDate'] as Timestamp).toDate()
+            : null,
       );
 
   @override
-  List<Object?> get props => [type, interval, unit, maxOccurrences];
+  List<Object?> get props => [type, interval, unit, endDate];
 }
 
 /// Gotowe presety widoczne jako chipy w formularzu.

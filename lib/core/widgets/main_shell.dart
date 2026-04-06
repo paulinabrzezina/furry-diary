@@ -1,23 +1,35 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../features/events/presentation/calendar_screen.dart';
 import '../../l10n/app_localizations.dart';
 import '../router/app_router.dart';
 
-class MainShell extends StatelessWidget {
+class MainShell extends ConsumerWidget {
   const MainShell({super.key, required this.child});
 
   final Widget child;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
     final location = GoRouterState.of(context).matchedLocation;
+    final isCalendar = location.startsWith(AppRoutes.calendar);
+    final calendarDate = isCalendar
+        ? ref.watch(calendarSelectedDayProvider)
+        : null;
 
     return Scaffold(
       body: child,
       floatingActionButton: FloatingActionButton(
-        onPressed: () => context.push(AppRoutes.eventAdd),
+        onPressed: () {
+          final date = calendarDate ?? (isCalendar ? DateTime.now() : null);
+          final uri = date != null
+              ? '${AppRoutes.eventAdd}?date=${date.toIso8601String()}'
+              : AppRoutes.eventAdd;
+          context.push(uri);
+        },
         tooltip: l10n.eventsAddButton,
         child: const Icon(Icons.add),
       ),

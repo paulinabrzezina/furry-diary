@@ -67,6 +67,7 @@
   "petSpeciesCat": "Cat",
   "petSpeciesDog": "Dog",
   "petSpeciesRabbit": "Rabbit",
+  "petSpeciesHamster": "Hamster",
   "petSpeciesOther": "Other",
   "petScanChip": "Scan QR code",
   "petChangePhoto": "Change photo",
@@ -90,6 +91,7 @@
       "months": { "type": "int" }
     }
   },
+  "petAgeAnd": "and",
 
   "eventsCalendarTitle": "Calendar",
   "eventsListTitle": "Events",

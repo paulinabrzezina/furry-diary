@@ -17,11 +17,15 @@ class PetEvent extends Equatable {
     this.notes,
     this.reminderMinutes,
     this.isDone = false,
+    this.doneAt,
     this.notificationId,
     this.recurrence,
     this.product,
     this.disease,
-    this.occurrenceNumber = 1,
+    this.isTemplate = false,
+    this.recurrenceExceptions = const [],
+    this.recurrenceCompletions = const [],
+    this.templateId,
   });
 
   final String id;
@@ -33,6 +37,8 @@ class PetEvent extends Equatable {
   final String? notes;
   final ReminderMinutes reminderMinutes;
   final bool isDone;
+  /// Data wykonania (ustawiana przy markAsDone dla zwykłych wydarzeń).
+  final DateTime? doneAt;
   final int? notificationId;
   final RecurrenceConfig? recurrence;
 
@@ -42,8 +48,22 @@ class PetEvent extends Equatable {
   /// Choroba (tylko dla: szczepienie).
   final String? disease;
 
-  /// Numer tego wystąpienia w serii powtarzającej się (zaczyna od 1).
-  final int occurrenceNumber;
+  /// True jeśli to jest dokument szablonu serii powtarzalnej (fixed).
+  /// Szablony nie są wyświetlane bezpośrednio — generują wirtualne wystąpienia.
+  final bool isTemplate;
+
+  /// Klucze dat (YYYY-MM-DD) usuniętych wystąpień (tylko na szablonie).
+  final List<String> recurrenceExceptions;
+
+  /// Klucze dat (YYYY-MM-DD) ukończonych wystąpień (tylko na szablonie).
+  final List<String> recurrenceCompletions;
+
+  /// ID szablonu — ustawione na wirtualnych wystąpieniach generowanych z szablonu.
+  /// Null dla zwykłych wydarzeń i dla samych szablonów.
+  final String? templateId;
+
+  /// Wirtualne wystąpienie jest "done" jeśli jego data jest w recurrenceCompletions szablonu.
+  bool get isVirtual => templateId != null;
 
   factory PetEvent.fromFirestore(DocumentSnapshot doc) {
     final data = doc.data() as Map<String, dynamic>;
@@ -58,12 +78,19 @@ class PetEvent extends Equatable {
       notes: data['notes'] as String?,
       reminderMinutes: data['reminderMinutes'] as int?,
       isDone: data['isDone'] as bool? ?? false,
+      doneAt: (data['doneAt'] as Timestamp?)?.toDate(),
       notificationId: data['notificationId'] as int?,
-      recurrence:
-          rec != null ? RecurrenceConfig.fromMap(rec) : null,
+      recurrence: rec != null ? RecurrenceConfig.fromMap(rec) : null,
       product: data['product'] as String?,
       disease: data['disease'] as String?,
-      occurrenceNumber: data['occurrenceNumber'] as int? ?? 1,
+      isTemplate: data['isTemplate'] as bool? ?? false,
+      recurrenceExceptions: (data['recurrenceExceptions'] as List<dynamic>?)
+              ?.cast<String>() ??
+          const [],
+      recurrenceCompletions: (data['recurrenceCompletions'] as List<dynamic>?)
+              ?.cast<String>() ??
+          const [],
+      templateId: data['templateId'] as String?,
     );
   }
 
@@ -76,11 +103,15 @@ class PetEvent extends Equatable {
         'notes': notes,
         'reminderMinutes': reminderMinutes,
         'isDone': isDone,
+        'doneAt': doneAt != null ? Timestamp.fromDate(doneAt!) : null,
         'notificationId': notificationId,
         'recurrence': recurrence?.toMap(),
         'product': product,
         'disease': disease,
-        'occurrenceNumber': occurrenceNumber,
+        'isTemplate': isTemplate,
+        'recurrenceExceptions': recurrenceExceptions,
+        'recurrenceCompletions': recurrenceCompletions,
+        'templateId': templateId,
       };
 
   PetEvent copyWith({
@@ -90,11 +121,15 @@ class PetEvent extends Equatable {
     String? notes,
     ReminderMinutes? reminderMinutes,
     bool? isDone,
+    Object? doneAt = _sentinel,
     int? notificationId,
-    int? occurrenceNumber,
+    bool? isTemplate,
+    List<String>? recurrenceExceptions,
+    List<String>? recurrenceCompletions,
     Object? recurrence = _sentinel,
     Object? product = _sentinel,
     Object? disease = _sentinel,
+    Object? templateId = _sentinel,
   }) =>
       PetEvent(
         id: id,
@@ -106,20 +141,27 @@ class PetEvent extends Equatable {
         notes: notes ?? this.notes,
         reminderMinutes: reminderMinutes ?? this.reminderMinutes,
         isDone: isDone ?? this.isDone,
+        doneAt: doneAt == _sentinel ? this.doneAt : doneAt as DateTime?,
         notificationId: notificationId ?? this.notificationId,
-        occurrenceNumber: occurrenceNumber ?? this.occurrenceNumber,
+        isTemplate: isTemplate ?? this.isTemplate,
+        recurrenceExceptions: recurrenceExceptions ?? this.recurrenceExceptions,
+        recurrenceCompletions:
+            recurrenceCompletions ?? this.recurrenceCompletions,
         recurrence: recurrence == _sentinel
             ? this.recurrence
             : recurrence as RecurrenceConfig?,
         product: product == _sentinel ? this.product : product as String?,
         disease: disease == _sentinel ? this.disease : disease as String?,
+        templateId:
+            templateId == _sentinel ? this.templateId : templateId as String?,
       );
 
   @override
   List<Object?> get props => [
         id, userId, petId, title, type, dateTime,
-        notes, reminderMinutes, isDone, notificationId, recurrence,
-        product, disease, occurrenceNumber,
+        notes, reminderMinutes, isDone, doneAt, notificationId, recurrence,
+        product, disease, isTemplate, recurrenceExceptions,
+        recurrenceCompletions, templateId,
       ];
 }
 

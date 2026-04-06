@@ -1,25 +1,41 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../core/providers/locale_provider.dart';
 import '../../../core/router/app_router.dart';
-import '../../../core/utils/date_utils.dart';
 import '../../../l10n/app_localizations.dart';
-import '../../../shared/widgets/event_badge.dart';
-import '../../../shared/widgets/pet_avatar.dart';
+import '../../../shared/widgets/event_tile.dart';
 import '../../events/data/event_repository.dart';
 import '../../events/domain/event_model.dart';
 import '../../pets/data/pet_repository.dart';
 import '../../pets/domain/pet_model.dart';
+import '../../pets/domain/pet_species.dart';
 
 final _petsProvider = StreamProvider.autoDispose<List<Pet>>(
   (ref) => ref.watch(petRepositoryProvider).watchPets(),
 );
 
-final _upcomingProvider = StreamProvider.autoDispose<List<PetEvent>>(
-  (ref) => ref.watch(eventRepositoryProvider).watchUpcomingEvents(),
-);
+final _upcomingProvider = StreamProvider.autoDispose<List<PetEvent>>((ref) {
+  final now = DateTime.now();
+  final horizon = now.add(const Duration(days: 30));
+  // Szablony z dzielonego providera — ten sam listener co kalendarz
+  final templates = ref.watch(eventTemplatesProvider).valueOrNull ?? [];
+
+  return ref
+      .watch(eventRepositoryProvider)
+      .watchUpcomingEvents()
+      .map((regular) {
+    final virtual = generateVirtualEvents(
+      templates: templates,
+      from: now,
+      to: horizon,
+    ).where((e) => !e.isDone).toList();
+    final all = [...regular, ...virtual];
+    all.sort((a, b) => a.dateTime.compareTo(b.dateTime));
+    return all.take(50).toList();
+  });
+});
 
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
@@ -52,9 +68,7 @@ class HomeScreen extends ConsumerWidget {
             );
           }
 
-          final upcoming = (upcomingAsync.valueOrNull ?? []).take(5).toList();
-          final petsById = {for (final p in pets) p.id: p};
-
+          final upcoming = upcomingAsync.valueOrNull ?? [];
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
@@ -64,10 +78,7 @@ class HomeScreen extends ConsumerWidget {
                   title: l10n.eventsListTitle,
                 ),
                 const SizedBox(height: 8),
-                ...upcoming.map((e) => _UpcomingEventCard(
-                      event: e,
-                      pet: petsById[e.petId],
-                    )),
+                ...upcoming.map((e) => AppEventTile(event: e)),
                 const SizedBox(height: 20),
               ],
 
@@ -76,7 +87,18 @@ class HomeScreen extends ConsumerWidget {
                 title: l10n.petsListTitle,
               ),
               const SizedBox(height: 8),
-              ...pets.map((p) => _PetCard(pet: p)),
+              GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 3,
+                  crossAxisSpacing: 8,
+                  mainAxisSpacing: 8,
+                  childAspectRatio: 0.82,
+                ),
+                itemCount: pets.length,
+                itemBuilder: (_, i) => _PetCard(pet: pets[i]),
+              ),
             ],
           );
         },
@@ -108,123 +130,83 @@ class _SectionHeader extends StatelessWidget {
   }
 }
 
-class _UpcomingEventCard extends ConsumerWidget {
-  const _UpcomingEventCard({required this.event, this.pet});
-  final PetEvent event;
-  final Pet? pet;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final locale = ref.watch(localeProvider).languageCode;
-    final isToday = AppDateUtils.isSameDay(event.dateTime, DateTime.now());
-    final dateLabel = AppDateUtils.smartDate(event.dateTime, locale: locale);
-
-    final isDone = event.isDone;
-    final swipeColor = isDone
-        ? Theme.of(context).colorScheme.outline.withValues(alpha: 0.15)
-        : Colors.green.withValues(alpha: 0.15);
-    final swipeIcon = isDone ? Icons.undo : Icons.check;
-    final swipeIconColor = isDone
-        ? Theme.of(context).colorScheme.outline
-        : Colors.green;
-
-    return Dismissible(
-      key: ValueKey(event.id),
-      direction: DismissDirection.startToEnd,
-      confirmDismiss: (_) async {
-        isDone
-            ? ref.read(eventRepositoryProvider).markAsUndone(event)
-            : ref.read(eventRepositoryProvider).markAsDone(event);
-        return false;
-      },
-      background: Container(
-        margin: const EdgeInsets.only(bottom: 8),
-        decoration: BoxDecoration(
-          color: swipeColor,
-          borderRadius: BorderRadius.circular(16),
-        ),
-        alignment: Alignment.centerLeft,
-        padding: const EdgeInsets.only(left: 24),
-        child: Icon(swipeIcon, color: swipeIconColor),
-      ),
-      child: Card(
-        margin: const EdgeInsets.only(bottom: 8),
-        child: ListTile(
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-          leading: pet != null
-              ? PetAvatar(pet: pet!, radius: 22)
-              : CircleAvatar(
-                  radius: 22,
-                  backgroundColor:
-                      Theme.of(context).colorScheme.secondaryContainer,
-                  child: const Icon(Icons.pets, size: 20),
-                ),
-          title: Text(event.title,
-              style: Theme.of(context)
-                  .textTheme
-                  .bodyMedium
-                  ?.copyWith(fontWeight: FontWeight.w600)),
-          subtitle: Row(
-            children: [
-              if (pet != null) ...[
-                Text(pet!.name,
-                    style: Theme.of(context).textTheme.bodySmall),
-                const Text(' · '),
-              ],
-              EventBadge(type: event.type),
-            ],
-          ),
-          trailing: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                dateLabel,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: isToday
-                          ? Theme.of(context).colorScheme.error
-                          : Theme.of(context).colorScheme.outline,
-                      fontWeight:
-                          isToday ? FontWeight.bold : FontWeight.normal,
-                    ),
-              ),
-              Text(
-                AppDateUtils.formatTime(event.dateTime),
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
-          ),
-          onTap: () => context.push(
-            AppRoutes.eventEdit.replaceFirst(':eventId', event.id),
-            extra: event,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _PetCard extends StatelessWidget {
   const _PetCard({required this.pet});
   final Pet pet;
 
+  static Color _speciesColor(PetSpecies species) => switch (species) {
+        PetSpecies.cat => const Color(0xFF3D7DD8),
+        PetSpecies.dog => const Color(0xFF4CAF82),
+        PetSpecies.rabbit => const Color(0xFFE07B54),
+        PetSpecies.hamster => const Color(0xFFD4A843),
+        PetSpecies.other => const Color(0xFF78909C),
+      };
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final initials = pet.name.trim().isEmpty
+        ? '?'
+        : pet.name.trim()[0].toUpperCase();
 
     return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      child: ListTile(
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        leading: PetAvatar(pet: pet, radius: 28),
-        title: Text(pet.name,
-            style: Theme.of(context).textTheme.titleMedium),
-        subtitle: Text(pet.species.label(l10n)),
-        trailing: const Icon(Icons.chevron_right),
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
         onTap: () => context.push(
           AppRoutes.petDetail.replaceFirst(':petId', pet.id),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            AspectRatio(
+              aspectRatio: 1.2,
+              child: pet.photoUrl != null
+                  ? CachedNetworkImage(
+                      imageUrl: pet.photoUrl!,
+                      fit: BoxFit.cover,
+                    )
+                  : ColoredBox(
+                      color: _speciesColor(pet.species),
+                      child: Center(
+                        child: Text(
+                          initials,
+                          style: const TextStyle(
+                            fontSize: 32,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(6, 4, 6, 2),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Text(
+                    pet.name,
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                  ),
+                  Text(
+                    pet.species.label(l10n),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.outline,
+                        ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );

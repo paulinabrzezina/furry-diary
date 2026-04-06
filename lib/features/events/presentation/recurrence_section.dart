@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 
 import '../../../l10n/app_localizations.dart';
-import '../domain/recurrence_config.dart';
+import '../domain/recurrence_config.dart' show RecurrenceConfig, RecurrencePreset, RecurrenceType, RecurrenceUnit;
 
 class RecurrenceSection extends StatefulWidget {
   const RecurrenceSection({
@@ -21,12 +22,11 @@ class RecurrenceSection extends StatefulWidget {
 class _RecurrenceSectionState extends State<RecurrenceSection> {
   bool _enabled = false;
   RecurrenceType _type = RecurrenceType.afterDone;
-  // index wybranego presetu, -1 = własny
   int _selectedPreset = 4; // domyślnie 1 miesiąc
   bool _custom = false;
   final _customIntervalCtrl = TextEditingController(text: '1');
-  final _maxOccurrencesCtrl = TextEditingController();
   RecurrenceUnit _customUnit = RecurrenceUnit.months;
+  DateTime? _endDate;
 
   @override
   void initState() {
@@ -35,9 +35,7 @@ class _RecurrenceSectionState extends State<RecurrenceSection> {
     if (v != null) {
       _enabled = true;
       _type = v.type;
-      if (v.maxOccurrences != null) {
-        _maxOccurrencesCtrl.text = v.maxOccurrences.toString();
-      }
+      _endDate = v.endDate;
       final idx = RecurrencePreset.all
           .indexWhere((p) => p.config.interval == v.interval && p.config.unit == v.unit);
       if (idx >= 0) {
@@ -54,28 +52,43 @@ class _RecurrenceSectionState extends State<RecurrenceSection> {
   @override
   void dispose() {
     _customIntervalCtrl.dispose();
-    _maxOccurrencesCtrl.dispose();
     super.dispose();
   }
 
   RecurrenceConfig _buildConfig() {
-    final maxOcc = _type == RecurrenceType.fixed
-        ? int.tryParse(_maxOccurrencesCtrl.text)
-        : null;
     final preset = _custom
         ? RecurrenceConfig(
             type: _type,
             interval: int.tryParse(_customIntervalCtrl.text) ?? 1,
             unit: _customUnit,
-            maxOccurrences: maxOcc,
+            endDate: _endDate,
           )
-        : RecurrencePreset.all[_selectedPreset].config.copyWith(
-            type: _type, maxOccurrences: maxOcc);
+        : RecurrenceConfig(
+            type: _type,
+            interval: RecurrencePreset.all[_selectedPreset].config.interval,
+            unit: RecurrencePreset.all[_selectedPreset].config.unit,
+            endDate: _endDate,
+          );
     return preset;
   }
 
   void _notify() {
     widget.onChanged(_enabled ? _buildConfig() : null);
+  }
+
+  Future<void> _pickEndDate(BuildContext context) async {
+    final isPl = AppLocalizations.of(context).localeName == 'pl';
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _endDate ?? DateTime.now().add(const Duration(days: 30)),
+      firstDate: DateTime.now(),
+      lastDate: DateTime(2100),
+      helpText: isPl ? 'Data końcowa serii' : 'Series end date',
+    );
+    if (picked != null) {
+      setState(() => _endDate = picked);
+      _notify();
+    }
   }
 
   @override
@@ -150,8 +163,7 @@ class _RecurrenceSectionState extends State<RecurrenceSection> {
             children: [
               ...List.generate(RecurrencePreset.all.length, (i) {
                 final preset = RecurrencePreset.all[i];
-                final label =
-                    isPl ? preset.labelPl : preset.labelEn;
+                final label = isPl ? preset.labelPl : preset.labelEn;
                 final selected = !_custom && _selectedPreset == i;
                 return ChoiceChip(
                   label: Text(label,
@@ -167,7 +179,6 @@ class _RecurrenceSectionState extends State<RecurrenceSection> {
                   },
                 );
               }),
-              // Własny
               ChoiceChip(
                 label: Text(isPl ? 'Własny' : 'Custom',
                     style: const TextStyle(fontSize: 12)),
@@ -218,34 +229,58 @@ class _RecurrenceSectionState extends State<RecurrenceSection> {
               ],
             ),
           ],
-          const SizedBox(height: 8),
+          const SizedBox(height: 12),
 
-          // Liczba powtórzeń (tylko stały typ)
-          if (_type == RecurrenceType.fixed) ...[
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _maxOccurrencesCtrl,
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              decoration: InputDecoration(
-                labelText: isPl ? 'Liczba powtórzeń (puste = bez limitu)' : 'Repetitions (empty = unlimited)',
+          // Data końcowa serii (opcjonalna)
+          Text(isPl ? 'Koniec serii:' : 'Series end:',
+              style: theme.textTheme.labelMedium
+                  ?.copyWith(color: theme.colorScheme.outline)),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              Expanded(
+                child: InkWell(
+                  onTap: () => _pickEndDate(context),
+                  borderRadius: BorderRadius.circular(8),
+                  child: InputDecorator(
+                    decoration: InputDecoration(
+                      isDense: true,
+                      filled: true,
+                      fillColor: Colors.white,
+                      contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 10),
+                      suffixIcon:
+                          const Icon(Icons.calendar_today, size: 18),
+                    ),
+                    child: Text(
+                      _endDate != null
+                          ? DateFormat('dd.MM.yyyy').format(_endDate!)
+                          : (isPl ? 'Bez końca' : 'No end'),
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: _endDate != null
+                            ? null
+                            : theme.colorScheme.outline,
+                      ),
+                    ),
+                  ),
+                ),
               ),
-              onChanged: (_) => _notify(),
-            ),
-          ],
+              if (_endDate != null) ...[
+                const SizedBox(width: 8),
+                IconButton(
+                  icon: const Icon(Icons.clear),
+                  tooltip: isPl ? 'Usuń datę końcową' : 'Clear end date',
+                  onPressed: () {
+                    setState(() => _endDate = null);
+                    _notify();
+                  },
+                ),
+              ],
+            ],
+          ),
           const SizedBox(height: 8),
         ],
       ],
     );
   }
-}
-
-extension on RecurrenceConfig {
-  RecurrenceConfig copyWith({RecurrenceType? type, int? maxOccurrences}) =>
-      RecurrenceConfig(
-        type: type ?? this.type,
-        interval: interval,
-        unit: unit,
-        maxOccurrences: maxOccurrences ?? this.maxOccurrences,
-      );
 }

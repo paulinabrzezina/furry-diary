@@ -13,6 +13,54 @@ final _weightProvider =
       ref.watch(weightRepositoryProvider).watchWeightsForPet(petId),
 );
 
+Future<void> showAddWeightSheet(BuildContext context, String petId) async {
+  await showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (_) => _AddWeightSheet(petId: petId),
+  );
+}
+
+class WeightTabContent extends ConsumerWidget {
+  const WeightTabContent({super.key, required this.petId});
+
+  final String petId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
+    final entries = ref.watch(_weightProvider(petId)).valueOrNull ?? [];
+
+    if (entries.isEmpty) {
+      return Center(
+        child: Text(
+          l10n.weightEmpty,
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: Theme.of(context).colorScheme.outline,
+              ),
+        ),
+      );
+    }
+
+    return ListView(
+      key: const PageStorageKey('weight'),
+      padding: const EdgeInsets.all(16),
+      children: [
+        if (entries.length >= 2) ...[
+          _WeightChart(entries: entries),
+          const SizedBox(height: 12),
+        ],
+        _WeightList(
+          entries: entries.reversed.toList(),
+          onDelete: (id) =>
+              ref.read(weightRepositoryProvider).deleteWeight(id),
+        ),
+      ],
+    );
+  }
+}
+
 class WeightSection extends ConsumerWidget {
   const WeightSection({super.key, required this.petId});
 

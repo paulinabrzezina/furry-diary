@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_cropper/image_cropper.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../../core/router/app_router.dart';
@@ -15,7 +16,7 @@ import '../domain/pet_sex.dart';
 import '../domain/pet_species.dart';
 
 final _petForEditProvider =
-    StreamProvider.family<Pet?, String?>((ref, petId) {
+    StreamProvider.autoDispose.family<Pet?, String?>((ref, petId) {
   if (petId == null) return Stream.value(null);
   return ref.watch(petRepositoryProvider).watchPet(petId);
 });
@@ -73,10 +74,55 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
   }
 
   Future<void> _pickPhoto() async {
-    final picker = ImagePicker();
-    final picked = await picker.pickImage(
-        source: ImageSource.gallery, imageQuality: 80);
-    if (picked != null) setState(() => _newPhotoFile = File(picked.path));
+    final isPl = AppLocalizations.of(context).localeName == 'pl';
+
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.camera_alt_outlined),
+              title: Text(isPl ? 'Aparat' : 'Camera'),
+              onTap: () => Navigator.pop(ctx, ImageSource.camera),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: Text(isPl ? 'Galeria' : 'Gallery'),
+              onTap: () => Navigator.pop(ctx, ImageSource.gallery),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (source == null) return;
+
+    final picked = await ImagePicker().pickImage(
+      source: source,
+      imageQuality: 90,
+    );
+    if (picked == null) return;
+
+    final cropped = await ImageCropper().cropImage(
+      sourcePath: picked.path,
+      aspectRatio: const CropAspectRatio(ratioX: 1, ratioY: 1),
+      uiSettings: [
+        AndroidUiSettings(
+          toolbarTitle: isPl ? 'Kadruj zdjęcie' : 'Crop photo',
+          toolbarColor: Theme.of(context).colorScheme.primary,
+          toolbarWidgetColor: Colors.white,
+          lockAspectRatio: true,
+          hideBottomControls: false,
+        ),
+        IOSUiSettings(
+          title: isPl ? 'Kadruj zdjęcie' : 'Crop photo',
+          aspectRatioLockEnabled: true,
+          resetAspectRatioEnabled: false,
+        ),
+      ],
+    );
+    if (cropped != null) setState(() => _newPhotoFile = File(cropped.path));
   }
 
   String? _nullIfEmpty(String value) =>
@@ -161,10 +207,12 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
         title: Text(
             _isEditing ? l10n.petFormEditTitle : l10n.petFormAddTitle),
       ),
-      body: Form(
-        key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
+      body: SafeArea(
+        top: false,
+        child: Form(
+          key: _formKey,
+          child: ListView(
+            padding: const EdgeInsets.all(16),
           children: [
             // Zdjęcie
             Center(
@@ -330,6 +378,7 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

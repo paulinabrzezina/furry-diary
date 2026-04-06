@@ -1,19 +1,19 @@
 import 'package:flutter/material.dart';
 
 abstract final class AppTheme {
-  static const _primaryColor = Color(0xFF3D7DD8); // niebieski
+  static const _primaryColor = Color(0xFF6366F1); // niebieski-fiolet (indigo)
   static const _secondaryColor = Color(0xFFD4A96A); // ciepły beż
 
   static const gradientLight = LinearGradient(
     begin: Alignment.topCenter,
     end: Alignment.bottomCenter,
-    colors: [Color(0xFFDEEEFF), Color(0xFFF4F9FF)],
+    colors: [Color(0xFFEEEFFF), Color(0xFFF5F5FF)],
   );
 
   static const gradientDark = LinearGradient(
     begin: Alignment.topCenter,
     end: Alignment.bottomCenter,
-    colors: [Color(0xFF0D1B2E), Color(0xFF152438)],
+    colors: [Color(0xFF0D0E2E), Color(0xFF14153A)],
   );
 
   static ThemeData get light => ThemeData(
@@ -36,32 +36,32 @@ abstract final class AppTheme {
           filled: true,
           fillColor: Colors.white,
           border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: Color(0xFFCCDDEE)),
+            borderRadius: BorderRadius.circular(6),
+            borderSide: const BorderSide(color: Color(0xFFCACAEE)),
           ),
           enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: Color(0xFFCCDDEE)),
+            borderRadius: BorderRadius.circular(6),
+            borderSide: const BorderSide(color: Color(0xFFCACAEE)),
           ),
           focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: Color(0xFF3D7DD8), width: 2),
+            borderRadius: BorderRadius.circular(6),
+            borderSide: const BorderSide(color: Color(0xFF6366F1), width: 2),
           ),
         ),
         navigationBarTheme: const NavigationBarThemeData(
-          backgroundColor: Color(0xFFD6E8FA),
-          indicatorColor: Color(0xFFB3D4F5),
+          backgroundColor: Color(0xFFD5D6F8),
+          indicatorColor: Color(0xFFB8BAF0),
         ),
         cardTheme: CardThemeData(
-          elevation: 2,
+          elevation: 0,
           color: Colors.white,
           clipBehavior: Clip.antiAlias,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(8),
           ),
         ),
-        splashColor: const Color(0xFF3D7DD8).withValues(alpha: 0.08),
-        highlightColor: const Color(0xFF3D7DD8).withValues(alpha: 0.05),
+        splashColor: const Color(0xFF6366F1).withValues(alpha: 0.08),
+        highlightColor: const Color(0xFF6366F1).withValues(alpha: 0.05),
       );
 
   static ThemeData get dark => ThemeData(
@@ -84,13 +84,13 @@ abstract final class AppTheme {
           filled: true,
           fillColor: const Color(0xFF1C2B3A),
           border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(6),
           ),
         ),
         cardTheme: CardThemeData(
-          elevation: 2,
+          elevation: 0,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(8),
           ),
         ),
       );

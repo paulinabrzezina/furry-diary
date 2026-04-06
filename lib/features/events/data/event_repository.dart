@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:uuid/uuid.dart';
 
@@ -7,13 +8,52 @@ import '../../../core/constants/app_constants.dart';
 import '../../../core/services/notification_service.dart';
 import '../domain/event_model.dart';
 import '../domain/event_type.dart';
-import '../domain/recurrence_config.dart';
+import '../domain/recurrence_config.dart' show RecurrenceConfig, RecurrenceType;
 
 part 'event_repository.g.dart';
 
 @riverpod
 // ignore: deprecated_member_use_from_same_package
 EventRepository eventRepository(EventRepositoryRef ref) => EventRepository();
+
+/// Wspólny provider szablonów — jeden listener Firestore dla całej aplikacji.
+/// keepAlive() gwarantuje, że nie zostanie usunięty przy zmianie ekranu.
+final eventTemplatesProvider = StreamProvider.autoDispose<List<PetEvent>>(
+  (ref) {
+    ref.keepAlive();
+    return ref.watch(eventRepositoryProvider).watchTemplates();
+  },
+);
+
+/// Generuje wirtualne wystąpienia z szablonów dla podanego przedziału czasu.
+/// Funkcja czysto transformacyjna — zero callów do bazy.
+List<PetEvent> generateVirtualEvents({
+  required List<PetEvent> templates,
+  required DateTime from,
+  required DateTime to,
+}) {
+  final virtual = <PetEvent>[];
+  for (final tmpl in templates) {
+    if (tmpl.recurrence == null) continue;
+    final dates = tmpl.recurrence!.generateOccurrencesForRange(
+      templateDateTime: tmpl.dateTime,
+      from: from,
+      to: to,
+      exceptions: tmpl.recurrenceExceptions,
+    );
+    for (final dt in dates) {
+      final key = RecurrenceConfig.isoDateKey(dt);
+      final isDone = tmpl.recurrenceCompletions.contains(key);
+      virtual.add(tmpl.copyWith(
+        dateTime: dt,
+        isDone: isDone,
+        templateId: tmpl.id,
+        isTemplate: false,
+      ));
+    }
+  }
+  return virtual;
+}
 
 class EventRepository {
   final _firestore = FirebaseFirestore.instance;
@@ -32,6 +72,12 @@ class EventRepository {
           .doc(_userId)
           .collection(AppConstants.eventsCollection);
 
+  /// Zwraca tylko szablony serii — subskrybowany przez [eventTemplatesProvider].
+  Stream<List<PetEvent>> watchTemplates() => _collection
+      .where('isTemplate', isEqualTo: true)
+      .snapshots()
+      .map((snap) => snap.docs.map(PetEvent.fromFirestore).toList());
+
   Stream<List<PetEvent>> watchEventsForPet(String petId) => _collection
       .where('petId', isEqualTo: petId)
       .snapshots()
@@ -41,17 +87,23 @@ class EventRepository {
         return list;
       });
 
-  Stream<List<PetEvent>> watchUpcomingEvents() => _collection
-      .where('dateTime', isGreaterThanOrEqualTo: Timestamp.now())
-      .orderBy('dateTime')
-      .limit(50)
-      .snapshots()
-      .map((snap) => snap.docs
-          .map(PetEvent.fromFirestore)
-          .where((e) => !e.isDone)
-          .toList());
+  /// Nadchodzące zwykłe wydarzenia (bez szablonów).
+  /// Łączenie z wirtualnymi odbywa się w [_upcomingProvider] przez ref.watch.
+  Stream<List<PetEvent>> watchUpcomingEvents() {
+    final now = DateTime.now();
+    return _collection
+        .where('dateTime', isGreaterThanOrEqualTo: Timestamp.fromDate(now))
+        .orderBy('dateTime')
+        .limit(50)
+        .snapshots()
+        .map((snap) => snap.docs
+            .map(PetEvent.fromFirestore)
+            .where((e) => !e.isTemplate && !e.isDone)
+            .toList());
+  }
 
-  /// Wydarzenia dla danego miesiąca — do markerów kalendarza.
+  /// Zwykłe wydarzenia miesiąca (bez szablonów).
+  /// Łączenie z wirtualnymi odbywa się w [_eventsForMonthProvider] przez ref.watch.
   Stream<List<PetEvent>> watchEventsForMonth(int year, int month) {
     final start = DateTime(year, month);
     final end = DateTime(year, month + 1);
@@ -60,16 +112,14 @@ class EventRepository {
             isGreaterThanOrEqualTo: Timestamp.fromDate(start),
             isLessThan: Timestamp.fromDate(end))
         .snapshots()
-        .map((snap) => snap.docs.map(PetEvent.fromFirestore).toList());
+        .map((snap) => snap.docs
+            .map(PetEvent.fromFirestore)
+            .where((e) => !e.isTemplate)
+            .toList());
   }
 
-  /// Ostatnie [limit] wydarzeń — do podpowiedzi preparatów w formularzu.
-  Stream<List<PetEvent>> watchRecentEvents({int limit = 200}) => _collection
-      .orderBy('dateTime', descending: true)
-      .limit(limit)
-      .snapshots()
-      .map((snap) => snap.docs.map(PetEvent.fromFirestore).toList());
-
+  /// Zwykłe wydarzenia dnia (bez szablonów).
+  /// Łączenie z wirtualnymi odbywa się w [_eventsForDayProvider] przez ref.watch.
   Stream<List<PetEvent>> watchEventsForDay(DateTime day) {
     final start = DateTime(day.year, day.month, day.day);
     final end = start.add(const Duration(days: 1));
@@ -79,11 +129,24 @@ class EventRepository {
             isLessThan: Timestamp.fromDate(end))
         .snapshots()
         .map((snap) {
-          final list = snap.docs.map(PetEvent.fromFirestore).toList();
+          final list = snap.docs
+              .map(PetEvent.fromFirestore)
+              .where((e) => !e.isTemplate)
+              .toList();
           list.sort((a, b) => a.dateTime.compareTo(b.dateTime));
           return list;
         });
   }
+
+  /// Ostatnie [limit] wydarzeń — do podpowiedzi preparatów w formularzu.
+  Stream<List<PetEvent>> watchRecentEvents({int limit = 200}) => _collection
+      .orderBy('dateTime', descending: true)
+      .limit(limit)
+      .snapshots()
+      .map((snap) => snap.docs
+          .map(PetEvent.fromFirestore)
+          .where((e) => !e.isTemplate)
+          .toList());
 
   /// Jeden dokument po ID — potrzebny m.in. do edycji przeszłych wydarzeń.
   Stream<PetEvent?> watchEvent(String id) => _collection
@@ -94,7 +157,10 @@ class EventRepository {
   /// Wszystkie wydarzenia użytkownika — używane do podpowiedzi preparatów.
   Stream<List<PetEvent>> watchAllUserEvents() => _collection
       .snapshots()
-      .map((snap) => snap.docs.map(PetEvent.fromFirestore).toList());
+      .map((snap) => snap.docs
+          .map(PetEvent.fromFirestore)
+          .where((e) => !e.isTemplate)
+          .toList());
 
   Future<PetEvent> addEvent({
     required String petId,
@@ -106,15 +172,21 @@ class EventRepository {
     RecurrenceConfig? recurrence,
     String? product,
     String? disease,
-    int occurrenceNumber = 1,
   }) async {
     final id = _uuid.v4();
-    final notificationId = await _scheduleReminder(
-      id: id,
-      title: title,
-      dateTime: dateTime,
-      reminderMinutes: reminderMinutes,
-    );
+
+    // Dla serii fixed: zapisz jako szablon (isTemplate=true), nie twórz kopii.
+    final isTemplate =
+        recurrence != null && recurrence.type == RecurrenceType.fixed;
+
+    final notificationId = isTemplate
+        ? null
+        : await _scheduleReminder(
+            id: id,
+            title: title,
+            dateTime: dateTime,
+            reminderMinutes: reminderMinutes,
+          );
 
     final event = PetEvent(
       id: id,
@@ -129,7 +201,7 @@ class EventRepository {
       recurrence: recurrence,
       product: product,
       disease: disease,
-      occurrenceNumber: occurrenceNumber,
+      isTemplate: isTemplate,
     );
 
     await _collection.doc(id).set(event.toFirestore());
@@ -142,53 +214,96 @@ class EventRepository {
           .cancelNotification(event.notificationId!);
     }
 
-    final notificationId = await _scheduleReminder(
-      id: event.id,
-      title: event.title,
-      dateTime: event.dateTime,
-      reminderMinutes: event.reminderMinutes,
-    );
+    final notificationId = event.isTemplate
+        ? null
+        : await _scheduleReminder(
+            id: event.id,
+            title: event.title,
+            dateTime: event.dateTime,
+            reminderMinutes: event.reminderMinutes,
+          );
 
-    await _collection.doc(event.id).update(
-        event.copyWith(notificationId: notificationId).toFirestore());
+    await _collection
+        .doc(event.id)
+        .update(event.copyWith(notificationId: notificationId).toFirestore());
   }
 
   /// Oznacza wydarzenie jako wykonane.
-  /// Jeśli ma konfigurację powtarzania — automatycznie tworzy kolejne.
+  /// Dla wirtualnych wystąpień (z szablonu) — dodaje datę do recurrenceCompletions.
+  /// Dla zwykłych wydarzeń afterDone — tworzy kolejne wystąpienie.
   Future<void> markAsDone(PetEvent event) async {
-    await _collection.doc(event.id).update({'isDone': true});
+    if (event.isVirtual) {
+      final key = RecurrenceConfig.isoDateKey(event.dateTime);
+      await _collection.doc(event.templateId!).update({
+        'recurrenceCompletions': FieldValue.arrayUnion([key]),
+      });
+      return;
+    }
+
+    await _collection.doc(event.id).update({
+      'isDone': true,
+      'doneAt': Timestamp.fromDate(DateTime.now()),
+    });
 
     final rec = event.recurrence;
     if (rec == null) return;
 
-    if (rec.maxOccurrences != null &&
-        event.occurrenceNumber >= rec.maxOccurrences!) return;
-
-    final base = rec.type == RecurrenceType.afterDone
-        ? DateTime.now()
-        : event.dateTime;
-
-    final nextDate = rec.nextDate(base);
-
-    await addEvent(
-      petId: event.petId,
-      title: event.title,
-      type: event.type,
-      dateTime: nextDate,
-      notes: event.notes,
-      reminderMinutes: event.reminderMinutes,
-      recurrence: rec,
-      product: event.product,
-      disease: event.disease,
-      occurrenceNumber: event.occurrenceNumber + 1,
-    );
+    if (rec.type == RecurrenceType.afterDone) {
+      final nextDateTime = rec.nextDate(DateTime.now());
+      await addEvent(
+        petId: event.petId,
+        title: event.title,
+        type: event.type,
+        dateTime: nextDateTime,
+        notes: event.notes,
+        reminderMinutes: event.reminderMinutes,
+        recurrence: rec,
+        product: event.product,
+        disease: event.disease,
+      );
+    }
   }
 
   Future<void> markAsUndone(PetEvent event) async {
-    await _collection.doc(event.id).update({'isDone': false});
+    if (event.isVirtual) {
+      final key = RecurrenceConfig.isoDateKey(event.dateTime);
+      await _collection.doc(event.templateId!).update({
+        'recurrenceCompletions': FieldValue.arrayRemove([key]),
+      });
+      return;
+    }
+    await _collection.doc(event.id).update({'isDone': false, 'doneAt': null});
+  }
+
+  /// Usuwa pojedyncze wystąpienie serii (dodaje wyjątek do szablonu).
+  Future<void> deleteOccurrence(PetEvent virtualEvent) async {
+    assert(virtualEvent.isVirtual);
+    final key = RecurrenceConfig.isoDateKey(virtualEvent.dateTime);
+    await _collection.doc(virtualEvent.templateId!).update({
+      'recurrenceExceptions': FieldValue.arrayUnion([key]),
+      'recurrenceCompletions': FieldValue.arrayRemove([key]),
+    });
+  }
+
+  /// Usuwa całą serię (usuwa szablon).
+  Future<void> deleteSeries(String templateId) async {
+    await _collection.doc(templateId).delete();
+  }
+
+  /// Usuwa serię od danej daty — ustawia endDate na szablonie (dzień przed).
+  Future<void> deleteSeriesFromDate(
+      String templateId, DateTime fromDate) async {
+    final newEnd = fromDate.subtract(const Duration(days: 1));
+    await _collection.doc(templateId).update({
+      'recurrence.endDate': Timestamp.fromDate(newEnd),
+    });
   }
 
   Future<void> deleteEvent(PetEvent event) async {
+    if (event.isVirtual) {
+      await deleteOccurrence(event);
+      return;
+    }
     if (event.notificationId != null) {
       await NotificationService.instance
           .cancelNotification(event.notificationId!);
@@ -203,8 +318,6 @@ class EventRepository {
     required int? reminderMinutes,
   }) async {
     if (reminderMinutes == null) return null;
-    // Stabilny int z pierwszych 8 znaków UUID (hex), unikamy hashCode który
-    // nie jest gwarantowany jako stabilny i może kolidować.
     final hex = id.replaceAll('-', '').substring(0, 8);
     final notificationId = int.parse(hex, radix: 16) & 0x7FFFFFFF;
     final reminderAt = dateTime.subtract(Duration(minutes: reminderMinutes));

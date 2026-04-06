@@ -17,8 +17,8 @@
   "commonClose": "Zamknij",
   "commonConfirmDelete": "Czy na pewno chcesz usunąć?",
 
-  "navHome": "Strona główna",
-  "navPets": "Moje zwierzęta",
+  "navHome": "Przegląd",
+  "navPets": "Zwierzęta",
   "navCalendar": "Kalendarz",
   "navSettings": "Ustawienia",
 
@@ -66,6 +66,7 @@
   "petSpeciesCat": "Kot",
   "petSpeciesDog": "Pies",
   "petSpeciesRabbit": "Królik",
+  "petSpeciesHamster": "Chomik",
   "petSpeciesOther": "Inne",
   "petScanChip": "Skanuj kod QR",
   "petChangePhoto": "Zmień zdjęcie",
@@ -89,6 +90,7 @@
       "months": { "type": "int" }
     }
   },
+  "petAgeAnd": "i",
 
   "eventsCalendarTitle": "Kalendarz",
   "eventsListTitle": "Wydarzenia",
