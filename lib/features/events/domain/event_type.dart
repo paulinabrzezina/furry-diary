@@ -21,14 +21,24 @@ enum EventType {
         EventType.other => l10n.eventTypeOther,
       };
 
+  IconData get icon => switch (this) {
+        EventType.vet        => Icons.local_hospital_outlined,
+        EventType.medication => Icons.medication_outlined,
+        EventType.vaccination => Icons.vaccines_outlined,
+        EventType.procedure  => Icons.medical_services_outlined,
+        EventType.deworming  => Icons.bug_report_outlined,
+        EventType.grooming   => Icons.content_cut_outlined,
+        EventType.other      => Icons.event_note_outlined,
+      };
+
   Color get color => switch (this) {
-        EventType.vet        => const Color(0xFFE06060), // pudrowa czerwień
-        EventType.medication => const Color(0xFFE8953C), // pudrowa oranż
-        EventType.vaccination => const Color(0xFF6092D4), // pudrowy niebieski
-        EventType.procedure  => const Color(0xFF9274C8), // pudrowy fiolet
-        EventType.deworming  => const Color(0xFF48AE9C), // pudrowy zielony
-        EventType.grooming   => const Color(0xFFCE6E8E), // pudrowa różowość
-        EventType.other      => const Color(0xFF96A8B8), // chłodna szarość
+        EventType.vet        => const Color(0xFF3D9B8F), // morski/teal
+        EventType.medication => const Color(0xFFE8953C), // oranż
+        EventType.vaccination => const Color(0xFF6BAE75), // zielony
+        EventType.procedure  => const Color(0xFF9274C8), // fiolet
+        EventType.deworming  => const Color(0xFFD4A843), // bursztyn
+        EventType.grooming   => const Color(0xFFCE6E8E), // różowy
+        EventType.other      => const Color(0xFF96A8B8), // szary
       };
 
   static EventType fromString(String value) =>

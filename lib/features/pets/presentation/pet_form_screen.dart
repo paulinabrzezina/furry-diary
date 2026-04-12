@@ -14,6 +14,8 @@ import '../data/pet_repository.dart';
 import '../domain/pet_model.dart';
 import '../domain/pet_sex.dart';
 import '../domain/pet_species.dart';
+import '../../../shared/widgets/gradient_app_bar.dart';
+import '../../../shared/widgets/gradient_button.dart';
 
 final _petForEditProvider =
     StreamProvider.autoDispose.family<Pet?, String?>((ref, petId) {
@@ -45,6 +47,7 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
   String? _existingPhotoUrl;
   File? _newPhotoFile;
   bool _loading = false;
+  bool _showValidationError = false;
   bool _populated = false;
 
   bool get _isEditing => widget.petId != null;
@@ -128,9 +131,17 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
   String? _nullIfEmpty(String value) =>
       value.trim().isEmpty ? null : value.trim();
 
+
+
   Future<void> _submit(AppLocalizations l10n) async {
-    if (!_formKey.currentState!.validate()) return;
-    setState(() => _loading = true);
+    if (!_formKey.currentState!.validate()) {
+      setState(() => _showValidationError = true);
+      return;
+    }
+    setState(() {
+      _showValidationError = false;
+      _loading = true;
+    });
 
     try {
       final repo = ref.read(petRepositoryProvider);
@@ -203,7 +214,7 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
     }
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: GradientAppBar(
         title: Text(
             _isEditing ? l10n.petFormEditTitle : l10n.petFormAddTitle),
       ),
@@ -240,21 +251,15 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
               maxLength: 50,
               decoration: InputDecoration(labelText: l10n.petFieldName),
               validator: (v) =>
-                  (v == null || v.trim().isEmpty) ? '!' : null,
+                  (v == null || v.trim().isEmpty) ? l10n.formFieldRequired : null,
             ),
             const SizedBox(height: 16),
 
             // Gatunek
-            DropdownButtonFormField<PetSpecies>(
-              value: _species,
-              decoration: InputDecoration(labelText: l10n.petFieldSpecies),
-              items: PetSpecies.values
-                  .map((s) => DropdownMenuItem(
-                        value: s,
-                        child: Text(s.label(l10n)),
-                      ))
-                  .toList(),
-              onChanged: (v) => setState(() => _species = v!),
+            _SpeciesPicker(
+              selected: _species,
+              onChanged: (s) => setState(() => _species = s),
+              l10n: l10n,
             ),
             const SizedBox(height: 16),
 
@@ -366,13 +371,26 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
             ),
             const SizedBox(height: 32),
 
-            FilledButton(
+            if (_showValidationError)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(
+                  l10n.formValidationRequired,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.error,
+                    fontSize: 13,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ),
+
+            GradientButton(
               onPressed: _loading ? null : () => _submit(l10n),
               child: _loading
                   ? const SizedBox(
                       height: 20,
                       width: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2),
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                     )
                   : Text(l10n.commonSave),
             ),
@@ -380,6 +398,81 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
         ),
       ),
       ),
+    );
+  }
+}
+
+class _SpeciesPicker extends StatelessWidget {
+  const _SpeciesPicker({
+    required this.selected,
+    required this.onChanged,
+    required this.l10n,
+  });
+
+  final PetSpecies selected;
+  final ValueChanged<PetSpecies> onChanged;
+  final AppLocalizations l10n;
+
+  static const _species = [
+    PetSpecies.cat,
+    PetSpecies.dog,
+    PetSpecies.rabbit,
+    PetSpecies.hamster,
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return GridView.count(
+      crossAxisCount: 2,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      crossAxisSpacing: 10,
+      mainAxisSpacing: 10,
+      childAspectRatio: 1.5,
+      children: _species.map((species) {
+        final isSelected = selected == species;
+        return GestureDetector(
+          onTap: () => onChanged(species),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            decoration: BoxDecoration(
+              color: isSelected
+                  ? colorScheme.primaryContainer
+                  : colorScheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: isSelected
+                    ? colorScheme.primary
+                    : Colors.transparent,
+                width: 2,
+              ),
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  species.emoji,
+                  style: const TextStyle(fontSize: 36),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  species.label(l10n),
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: isSelected
+                        ? FontWeight.w600
+                        : FontWeight.normal,
+                    color: isSelected
+                        ? colorScheme.onPrimaryContainer
+                        : colorScheme.onSurface,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      }).toList(),
     );
   }
 }

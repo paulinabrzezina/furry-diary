@@ -1,11 +1,18 @@
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../../features/events/data/event_repository.dart';
+import '../../features/pets/data/pet_repository.dart';
+import '../../features/admin/presentation/admin_screen.dart';
+import '../../features/admin/presentation/products_admin_screen.dart';
 import '../../features/auth/presentation/login_screen.dart';
+import '../../features/splash/presentation/splash_screen.dart';
 import '../../features/auth/presentation/register_screen.dart';
-import '../../features/events/presentation/calendar_screen.dart';
 import '../../features/events/domain/event_model.dart';
+import '../../features/events/presentation/calendar_screen.dart';
 import '../../features/events/presentation/event_detail_screen.dart';
 import '../../features/events/presentation/event_form_screen.dart';
 import '../../features/home/presentation/home_screen.dart';
@@ -33,33 +40,100 @@ abstract final class AppRoutes {
   static const eventDetail = '/events/:eventId';
   static const eventEdit = '/events/:eventId/edit';
   static const settings = '/settings';
+  static const admin = '/admin';
+  static const adminProducts = '/admin/products';
+  static const splash = '/splash';
+}
+
+/// Czysta animacja slide z prawej + fade — bez nakładania ekranów.
+Page<T> _slidePage<T>(LocalKey key, Widget child) => CustomTransitionPage<T>(
+      key: key,
+      child: child,
+      transitionDuration: const Duration(milliseconds: 280),
+      reverseTransitionDuration: const Duration(milliseconds: 220),
+      transitionsBuilder: (context, animation, secondaryAnimation, child) {
+        final slide = Tween<Offset>(
+          begin: const Offset(1.0, 0.0),
+          end: Offset.zero,
+        ).animate(CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+          reverseCurve: Curves.easeInCubic,
+        ));
+
+        final fade = Tween<double>(begin: 0.0, end: 1.0).animate(
+          CurvedAnimation(
+            parent: animation,
+            curve: const Interval(0.0, 0.6, curve: Curves.easeOut),
+          ),
+        );
+
+        return FadeTransition(
+          opacity: fade,
+          child: SlideTransition(position: slide, child: child),
+        );
+      },
+    );
+
+class _RouterNotifier extends ChangeNotifier {
+  _RouterNotifier(Ref ref) {
+    ref.listen(_authStateProvider, (_, __) => notifyListeners());
+    ref.listen(_splashTimerProvider, (_, __) => notifyListeners());
+    ref.listen(petsStreamProvider, (_, __) => notifyListeners());
+    ref.listen(upcomingEventsProvider, (_, __) => notifyListeners());
+  }
 }
 
 @riverpod
 // ignore: deprecated_member_use_from_same_package
 GoRouter appRouter(AppRouterRef ref) {
-  final authState = ref.watch(_authStateProvider);
+  final notifier = _RouterNotifier(ref);
+  ref.onDispose(notifier.dispose);
+
+  bool splashDone() {
+    final authState = ref.read(_authStateProvider);
+    final timerState = ref.read(_splashTimerProvider);
+    final isLoggedIn = authState.valueOrNull != null;
+    final pets = ref.read(petsStreamProvider);
+    final events = ref.read(upcomingEventsProvider);
+    final petsReady = !isLoggedIn || pets.hasValue || pets.hasError;
+    final eventsReady = !isLoggedIn || events.hasValue || events.hasError;
+    return !authState.isLoading && timerState.hasValue && petsReady && eventsReady;
+  }
 
   return GoRouter(
-    initialLocation: AppRoutes.home,
+    initialLocation: AppRoutes.splash,
+    refreshListenable: notifier,
     redirect: (context, state) {
+      final isSplash = state.matchedLocation == AppRoutes.splash;
+
+      if (!splashDone()) return isSplash ? null : AppRoutes.splash;
+
+      final authState = ref.read(_authStateProvider);
       final isLoggedIn = authState.valueOrNull != null;
       final isAuthRoute = state.matchedLocation == AppRoutes.login ||
           state.matchedLocation == AppRoutes.register;
 
+      if (isSplash) return isLoggedIn ? AppRoutes.home : AppRoutes.login;
       if (!isLoggedIn && !isAuthRoute) return AppRoutes.login;
       if (isLoggedIn && isAuthRoute) return AppRoutes.home;
       return null;
     },
     routes: [
+      // Splash
+      GoRoute(
+        path: AppRoutes.splash,
+        builder: (_, __) => const SplashScreen(),
+      ),
+
       // Auth
       GoRoute(
         path: AppRoutes.login,
-        builder: (_, __) => const LoginScreen(),
+        pageBuilder: (_, state) => _slidePage(state.pageKey, const LoginScreen()),
       ),
       GoRoute(
         path: AppRoutes.register,
-        builder: (_, __) => const RegisterScreen(),
+        pageBuilder: (_, state) => _slidePage(state.pageKey, const RegisterScreen()),
       ),
 
       // Shell z bottom nav bar
@@ -85,46 +159,69 @@ GoRouter appRouter(AppRouterRef ref) {
         ],
       ),
 
+      // Admin
+      GoRoute(
+        path: AppRoutes.admin,
+        pageBuilder: (_, state) => _slidePage(state.pageKey, const AdminScreen()),
+      ),
+      GoRoute(
+        path: AppRoutes.adminProducts,
+        pageBuilder: (_, state) => _slidePage(state.pageKey, const ProductsAdminScreen()),
+      ),
+
       // Zwierzęta (poza shellem)
       GoRoute(
         path: AppRoutes.petAdd,
-        builder: (_, __) => const PetFormScreen(),
+        pageBuilder: (_, state) => _slidePage(state.pageKey, const PetFormScreen()),
       ),
       GoRoute(
         path: AppRoutes.petDetail,
-        builder: (_, state) =>
-            PetDetailScreen(petId: state.pathParameters['petId']!),
-      ),
-      GoRoute(
-        path: AppRoutes.petEdit,
-        builder: (_, state) =>
-            PetFormScreen(petId: state.pathParameters['petId']),
-      ),
-      GoRoute(
-        path: AppRoutes.chipScanner,  // /chip-scanner
-        builder: (_, __) => const ChipScannerScreen(),
-      ),
-
-      // Wydarzenia
-      GoRoute(
-        path: AppRoutes.eventDetail,
-        builder: (_, state) => EventDetailScreen(
-          event: state.extra as PetEvent,
+        pageBuilder: (_, state) => _slidePage(
+          state.pageKey,
+          PetDetailScreen(petId: state.pathParameters['petId']!),
         ),
       ),
       GoRoute(
+        path: AppRoutes.petEdit,
+        pageBuilder: (_, state) => _slidePage(
+          state.pageKey,
+          PetFormScreen(petId: state.pathParameters['petId']),
+        ),
+      ),
+      GoRoute(
+        path: AppRoutes.chipScanner,
+        pageBuilder: (_, state) => _slidePage(state.pageKey, const ChipScannerScreen()),
+      ),
+
+      // Wydarzenia — eventAdd i eventEdit muszą być przed eventDetail,
+      // żeby /events/add nie był dopasowany przez /events/:eventId
+      GoRoute(
         path: AppRoutes.eventAdd,
-        builder: (_, state) => EventFormScreen(
-          preselectedPetId: state.uri.queryParameters['petId'],
-          preselectedDate: state.uri.queryParameters['date'] != null
-              ? DateTime.tryParse(state.uri.queryParameters['date']!)
-              : null,
+        pageBuilder: (_, state) => _slidePage(
+          state.pageKey,
+          EventFormScreen(
+            preselectedPetId: state.uri.queryParameters['petId'],
+            preselectedDate: state.uri.queryParameters['date'] != null
+                ? DateTime.tryParse(state.uri.queryParameters['date']!)
+                : null,
+          ),
         ),
       ),
       GoRoute(
         path: AppRoutes.eventEdit,
-        builder: (_, state) => EventFormScreen(
-          initialEvent: state.extra as PetEvent?,
+        pageBuilder: (_, state) => _slidePage(
+          state.pageKey,
+          EventFormScreen(initialEvent: state.extra as PetEvent?),
+        ),
+      ),
+      GoRoute(
+        path: AppRoutes.eventDetail,
+        pageBuilder: (_, state) => _slidePage(
+          state.pageKey,
+          EventDetailScreen(
+            eventId: state.pathParameters['eventId']!,
+            event: state.extra as PetEvent?,
+          ),
         ),
       ),
     ],
@@ -134,4 +231,9 @@ GoRouter appRouter(AppRouterRef ref) {
 // Provider stanu auth dla routera
 final _authStateProvider = StreamProvider<User?>(
   (ref) => FirebaseAuth.instance.authStateChanges(),
+);
+
+// Minimalny czas wyświetlania splash screena
+final _splashTimerProvider = FutureProvider<void>(
+  (ref) => Future.delayed(const Duration(seconds: 5)),
 );

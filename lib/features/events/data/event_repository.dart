@@ -25,6 +25,28 @@ final eventTemplatesProvider = StreamProvider.autoDispose<List<PetEvent>>(
   },
 );
 
+/// Globalny stream nadchodzących wydarzeń — keepAlive, preładowany podczas splash screena.
+final upcomingEventsProvider = StreamProvider<List<PetEvent>>((ref) {
+  ref.keepAlive();
+  final user = FirebaseAuth.instance.currentUser;
+  if (user == null) return const Stream.empty();
+
+  final now = DateTime.now();
+  final horizon = now.add(const Duration(days: 30));
+  final templates = ref.watch(eventTemplatesProvider).valueOrNull ?? [];
+
+  return ref.read(eventRepositoryProvider).watchUpcomingEvents().map((regular) {
+    final virtual = generateVirtualEvents(
+      templates: templates,
+      from: now,
+      to: horizon,
+    ).where((e) => !e.isDone).toList();
+    final all = [...regular, ...virtual];
+    all.sort((a, b) => a.dateTime.compareTo(b.dateTime));
+    return all.take(50).toList();
+  });
+});
+
 /// Generuje wirtualne wystąpienia z szablonów dla podanego przedziału czasu.
 /// Funkcja czysto transformacyjna — zero callów do bazy.
 List<PetEvent> generateVirtualEvents({

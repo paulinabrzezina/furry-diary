@@ -1,7 +1,14 @@
+import 'dart:math' as math;
+import 'dart:ui';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
+import 'package:google_fonts/google_fonts.dart';
+
+import '../../../shared/widgets/gradient_button.dart';
 
 import '../../../core/router/app_router.dart';
 import '../../../l10n/app_localizations.dart';
@@ -63,25 +70,123 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final theme = Theme.of(context);
 
     return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: Form(
-              key: _formKey,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  // Logo / Tytuł
-                  Icon(Icons.pets,
-                      size: 72, color: theme.colorScheme.primary),
-                  const SizedBox(height: 8),
-                  Text(
-                    l10n.appName,
-                    style: theme.textTheme.headlineMedium
-                        ?.copyWith(fontWeight: FontWeight.bold),
+      body: DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFFE8D0FF), Color(0xFFF8F0FF)],
+          ),
+        ),
+        child: Stack(
+        children: [
+          // Łapki w tle — identyczne jak na splash screenie
+          Positioned(
+            top: 100,
+            left: -5,
+            child: RepaintBoundary(
+              child: ImageFiltered(
+                imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                child: Transform.rotate(
+                  angle: -30 * math.pi / 180,
+                  child: SvgPicture.asset(
+                    'assets/icons/paw.svg',
+                    width: 105,
+                    colorFilter: ColorFilter.mode(
+                      Colors.white.withValues(alpha: 0.35),
+                      BlendMode.srcIn,
+                    ),
                   ),
-                  const SizedBox(height: 32),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            top: 120,
+            right: -42,
+            child: RepaintBoundary(
+              child: ImageFiltered(
+                imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                child: Transform.rotate(
+                  angle: 20 * math.pi / 180,
+                  child: SvgPicture.asset(
+                    'assets/icons/paw.svg',
+                    width: 95,
+                    colorFilter: ColorFilter.mode(
+                      Colors.white.withValues(alpha: 0.35),
+                      BlendMode.srcIn,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            left: -20,
+            bottom: 110,
+            child: RepaintBoundary(
+              child: ImageFiltered(
+                imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                child: Transform.rotate(
+                  angle: 25 * math.pi / 180,
+                  child: SvgPicture.asset(
+                    'assets/icons/paw.svg',
+                    width: 100,
+                    colorFilter: ColorFilter.mode(
+                      Colors.white.withValues(alpha: 0.85),
+                      BlendMode.srcIn,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            right: -20,
+            bottom: 40,
+            child: RepaintBoundary(
+              child: ImageFiltered(
+                imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                child: Transform.rotate(
+                  angle: -25 * math.pi / 180,
+                  child: SvgPicture.asset(
+                    'assets/icons/paw.svg',
+                    width: 100,
+                    colorFilter: ColorFilter.mode(
+                      Colors.white.withValues(alpha: 0.85),
+                      BlendMode.srcIn,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          // Treść
+          SafeArea(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+                child: Form(
+                  key: _formKey,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Logo
+                      Text(
+                        'FurryDiary',
+                    style: GoogleFonts.pacifico(
+                      fontSize: 52,
+                      color: const Color(0xFF571C90),
+                      shadows: const [
+                        Shadow(
+                          color: Colors.white,
+                          offset: Offset(0, 2),
+                          blurRadius: 16,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 72),
 
                   // Email
                   TextFormField(
@@ -139,21 +244,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     Text(_errorMessage!,
                         style: TextStyle(color: theme.colorScheme.error)),
                   ],
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 12),
 
                   // Przycisk logowania
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                      onPressed: _loading ? null : _submit,
-                      child: _loading
-                          ? const SizedBox(
-                              height: 20,
-                              width: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : Text(l10n.authLoginButton),
-                    ),
+                  GradientButton(
+                    onPressed: _loading ? null : _submit,
+                    child: _loading
+                        ? const SizedBox(
+                            height: 20,
+                            width: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          )
+                        : Text(l10n.authLoginButton),
                   ),
                   const SizedBox(height: 16),
 
@@ -168,10 +270,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       ),
                     ],
                   ),
-                ],
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
+        ],
         ),
       ),
     );

@@ -147,5 +147,7 @@
   "settingsNotifications": "Powiadomienia",
   "settingsNotificationsEnabled": "Włącz powiadomienia",
   "settingsAccount": "Konto",
-  "settingsAppVersion": "Wersja aplikacji"
+  "settingsAppVersion": "Wersja aplikacji",
+  "formValidationRequired": "Wypełnij wszystkie wymagane pola",
+  "formFieldRequired": "To pole jest wymagane"
 }

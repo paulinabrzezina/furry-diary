@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../../l10n/app_localizations.dart';
+import '../../../shared/widgets/gradient_button.dart';
 import '../data/weight_repository.dart';
 import '../domain/weight_entry.dart';
 
@@ -463,13 +464,13 @@ class _AddWeightSheetState extends ConsumerState<_AddWeightSheet> {
             ),
             const SizedBox(height: 24),
 
-            FilledButton(
+            GradientButton(
               onPressed: _loading ? null : _submit,
               child: _loading
                   ? const SizedBox(
                       height: 20,
                       width: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2))
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                   : Text(l10n.commonSave),
             ),
           ],

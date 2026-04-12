@@ -148,5 +148,7 @@
   "settingsNotifications": "Notifications",
   "settingsNotificationsEnabled": "Enable notifications",
   "settingsAccount": "Account",
-  "settingsAppVersion": "App version"
+  "settingsAppVersion": "App version",
+  "formValidationRequired": "Please fill in all required fields",
+  "formFieldRequired": "This field is required"
 }

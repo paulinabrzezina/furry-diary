@@ -1,26 +1,27 @@
 import 'package:flutter/material.dart';
 
 abstract final class AppTheme {
-  static const _primaryColor = Color(0xFF6366F1); // niebieski-fiolet (indigo)
-  static const _secondaryColor = Color(0xFFD4A96A); // ciepły beż
+  // Seed z palety splash screena
+  static const _seed = Color(0xFF7925B8);
 
+  // Tło aplikacji — jasny tryb: wyraźna lawenda
   static const gradientLight = LinearGradient(
     begin: Alignment.topCenter,
     end: Alignment.bottomCenter,
-    colors: [Color(0xFFEEEFFF), Color(0xFFF5F5FF)],
+    colors: [Color(0xFFF0E6FF), Color(0xFFFAF5FF)],
   );
 
+  // Tło aplikacji — ciemny tryb: głęboki fiolet jak splash
   static const gradientDark = LinearGradient(
     begin: Alignment.topCenter,
     end: Alignment.bottomCenter,
-    colors: [Color(0xFF0D0E2E), Color(0xFF14153A)],
+    colors: [Color(0xFF1A0630), Color(0xFF0E0220)],
   );
 
   static ThemeData get light => ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(
-          seedColor: _primaryColor,
-          secondary: _secondaryColor,
+          seedColor: _seed,
           brightness: Brightness.light,
         ),
         scaffoldBackgroundColor: Colors.transparent,
@@ -37,20 +38,20 @@ abstract final class AppTheme {
           fillColor: Colors.white,
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(6),
-            borderSide: const BorderSide(color: Color(0xFFCACAEE)),
+            borderSide: const BorderSide(color: Color(0xFFCFAFF2)),
           ),
           enabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(6),
-            borderSide: const BorderSide(color: Color(0xFFCACAEE)),
+            borderSide: const BorderSide(color: Color(0xFFCFAFF2)),
           ),
           focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(6),
-            borderSide: const BorderSide(color: Color(0xFF6366F1), width: 2),
+            borderSide: const BorderSide(color: Color(0xFF7925B8), width: 2),
           ),
         ),
         navigationBarTheme: const NavigationBarThemeData(
-          backgroundColor: Color(0xFFD5D6F8),
-          indicatorColor: Color(0xFFB8BAF0),
+          backgroundColor: Color(0xFFE8D5F8),
+          indicatorColor: Color(0xFFCFAFF2),
         ),
         cardTheme: CardThemeData(
           elevation: 0,
@@ -60,15 +61,24 @@ abstract final class AppTheme {
             borderRadius: BorderRadius.circular(8),
           ),
         ),
-        splashColor: const Color(0xFF6366F1).withValues(alpha: 0.08),
-        highlightColor: const Color(0xFF6366F1).withValues(alpha: 0.05),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            backgroundColor: const Color(0xFF571C90),
+            foregroundColor: Colors.white,
+            minimumSize: const Size(double.infinity, 48),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8),
+            ),
+          ),
+        ),
+        splashColor: const Color(0xFF7925B8).withValues(alpha: 0.08),
+        highlightColor: const Color(0xFF7925B8).withValues(alpha: 0.05),
       );
 
   static ThemeData get dark => ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(
-          seedColor: _primaryColor,
-          secondary: _secondaryColor,
+          seedColor: _seed,
           brightness: Brightness.dark,
         ),
         scaffoldBackgroundColor: Colors.transparent,
@@ -82,7 +92,7 @@ abstract final class AppTheme {
         ),
         inputDecorationTheme: InputDecorationTheme(
           filled: true,
-          fillColor: const Color(0xFF1C2B3A),
+          fillColor: const Color(0xFF2A0F4A),
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(6),
           ),

@@ -4,6 +4,7 @@ abstract final class AppConstants {
   static const String petsCollection = 'pets';
   static const String eventsCollection = 'events';
   static const String weightsCollection = 'weights';
+  static const String productsCollection = 'products';
 
   // Storage
   static const String petPhotosPath = 'pet_photos';

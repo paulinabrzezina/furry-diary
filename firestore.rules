@@ -1,9 +1,30 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Każdy użytkownik ma dostęp tylko do własnych danych
-    match /users/{userId}/{document=**} {
+
+    // Pomocnicza funkcja — sprawdza czy bieżący użytkownik ma rolę admin
+    function isAdmin() {
+      return request.auth != null &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // Profil użytkownika — właściciel czyta/pisze swój dokument i podkolekcje
+    match /users/{userId} {
       allow read, write: if request.auth != null && request.auth.uid == userId;
+      // Admin może czytać wszystkich użytkowników i zmieniać rolę
+      allow read: if isAdmin();
+      allow update: if isAdmin() && request.resource.data.keys().hasOnly(['role']);
+    }
+
+    // Podkolekcje użytkownika (pets, events, weights) — tylko właściciel
+    match /users/{userId}/{collection}/{docId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // Globalna baza preparatów — wszyscy zalogowani czytają, tylko admin pisze
+    match /products/{productId} {
+      allow read: if request.auth != null;
+      allow write: if isAdmin();
     }
 
     // Blokuj wszystko inne

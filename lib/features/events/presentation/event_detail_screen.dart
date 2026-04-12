@@ -6,6 +6,8 @@ import '../../../core/router/app_router.dart';
 import '../../../core/utils/date_utils.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../shared/widgets/event_badge.dart';
+import '../../../shared/widgets/gradient_app_bar.dart';
+import '../../../shared/widgets/paw_svg_icon.dart';
 import '../../../shared/widgets/pet_avatar.dart';
 import '../../pets/data/pet_repository.dart';
 import '../../pets/domain/pet_model.dart';
@@ -19,12 +21,21 @@ final _eventPetProvider =
 
 Color _eventDetailColor(EventType type, BuildContext context) => type.color;
 
+final _eventByIdProvider =
+    StreamProvider.autoDispose.family<PetEvent?, String>((ref, eventId) =>
+        ref.watch(eventRepositoryProvider).watchEvent(eventId));
+
 class EventDetailScreen extends ConsumerWidget {
-  const EventDetailScreen({super.key, required this.event});
+  const EventDetailScreen({
+    super.key,
+    required this.eventId,
+    this.event,
+  });
 
-  final PetEvent event;
+  final String eventId;
+  final PetEvent? event;
 
-  Future<void> _showVirtualActions(BuildContext context, WidgetRef ref) async {
+  Future<void> _showVirtualActions(BuildContext context, WidgetRef ref, PetEvent e) async {
     final l10n = AppLocalizations.of(context);
     final isPl = l10n.localeName == 'pl';
     final repo = ref.read(eventRepositoryProvider);
@@ -41,7 +52,7 @@ class EventDetailScreen extends ConsumerWidget {
                   : 'Delete this occurrence'),
               onTap: () async {
                 Navigator.pop(ctx);
-                await repo.deleteOccurrence(event);
+                await repo.deleteOccurrence(e);
                 if (context.mounted) context.pop();
               },
             ),
@@ -52,18 +63,16 @@ class EventDetailScreen extends ConsumerWidget {
                   : 'Delete this and future occurrences'),
               onTap: () async {
                 Navigator.pop(ctx);
-                await repo.deleteSeriesFromDate(
-                    event.templateId!, event.dateTime);
+                await repo.deleteSeriesFromDate(e.templateId!, e.dateTime);
                 if (context.mounted) context.pop();
               },
             ),
             ListTile(
               leading: const Icon(Icons.delete_forever_outlined),
-              title: Text(
-                  isPl ? 'Usuń całą serię' : 'Delete entire series'),
+              title: Text(isPl ? 'Usuń całą serię' : 'Delete entire series'),
               onTap: () async {
                 Navigator.pop(ctx);
-                await repo.deleteSeries(event.templateId!);
+                await repo.deleteSeries(e.templateId!);
                 if (context.mounted) context.pop();
               },
             ),
@@ -73,8 +82,7 @@ class EventDetailScreen extends ConsumerWidget {
               onTap: () {
                 Navigator.pop(ctx);
                 context.push(
-                  AppRoutes.eventEdit
-                      .replaceFirst(':eventId', event.templateId!),
+                  AppRoutes.eventEdit.replaceFirst(':eventId', e.templateId!),
                 );
               },
             ),
@@ -86,27 +94,34 @@ class EventDetailScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final resolvedEvent = event ??
+        ref.watch(_eventByIdProvider(eventId)).valueOrNull;
+
+    if (resolvedEvent == null) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+
     final l10n = AppLocalizations.of(context);
     final isPl = l10n.localeName == 'pl';
-    final pet = ref.watch(_eventPetProvider(event.petId)).valueOrNull;
-    final color = _eventDetailColor(event.type, context);
+    final pet = ref.watch(_eventPetProvider(resolvedEvent.petId)).valueOrNull;
+    final color = _eventDetailColor(resolvedEvent.type, context);
     final repo = ref.read(eventRepositoryProvider);
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(event.title),
+      appBar: GradientAppBar(
+        title: Text(resolvedEvent.title),
         actions: [
-          if (event.isVirtual)
+          if (resolvedEvent.isVirtual)
             IconButton(
               icon: const Icon(Icons.more_vert),
-              onPressed: () => _showVirtualActions(context, ref),
+              onPressed: () => _showVirtualActions(context, ref, resolvedEvent),
             )
           else
             IconButton(
               icon: const Icon(Icons.edit_outlined),
               onPressed: () => context.push(
-                AppRoutes.eventEdit.replaceFirst(':eventId', event.id),
-                extra: event,
+                AppRoutes.eventEdit.replaceFirst(':eventId', resolvedEvent.id),
+                extra: resolvedEvent,
               ),
             ),
         ],
@@ -131,19 +146,19 @@ class EventDetailScreen extends ConsumerWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            event.title,
+                            resolvedEvent.title,
                             style: Theme.of(context)
                                 .textTheme
                                 .titleMedium
                                 ?.copyWith(
                                   fontWeight: FontWeight.bold,
-                                  decoration: event.isDone
+                                  decoration: resolvedEvent.isDone
                                       ? TextDecoration.lineThrough
                                       : null,
                                 ),
                           ),
                           const SizedBox(height: 6),
-                          EventBadge(type: event.type),
+                          EventBadge(type: resolvedEvent.type),
                         ],
                       ),
                     ),
@@ -162,7 +177,7 @@ class EventDetailScreen extends ConsumerWidget {
                     // Zwierzę
                     if (pet != null)
                       _DetailRow(
-                        icon: Icons.pets_outlined,
+                        icon: PawSvgIcon(size: 18, color: Theme.of(context).colorScheme.outline),
                         label: isPl ? 'Zwierzę' : 'Pet',
                         child: Row(
                           children: [
@@ -176,58 +191,58 @@ class EventDetailScreen extends ConsumerWidget {
 
                     // Data i czas
                     _DetailRow(
-                      icon: Icons.calendar_today_outlined,
+                      icon: Icon(Icons.calendar_today_outlined, size: 18, color: Theme.of(context).colorScheme.outline),
                       label: isPl ? 'Data' : 'Date',
                       child: Text(
-                        '${AppDateUtils.formatDate(event.dateTime)}'
-                        '  ·  ${AppDateUtils.formatTime(event.dateTime)}',
+                        '${AppDateUtils.formatDate(resolvedEvent.dateTime)}'
+                        '  ·  ${AppDateUtils.formatTime(resolvedEvent.dateTime)}',
                         style: Theme.of(context).textTheme.bodyMedium,
                       ),
                     ),
 
                     // Preparat
-                    if (event.product != null && event.product!.isNotEmpty)
+                    if (resolvedEvent.product != null && resolvedEvent.product!.isNotEmpty)
                       _DetailRow(
-                        icon: Icons.medical_services_outlined,
+                        icon: Icon(Icons.medical_services_outlined, size: 18, color: Theme.of(context).colorScheme.outline),
                         label: l10n.eventFieldProduct,
-                        child: Text(event.product!,
+                        child: Text(resolvedEvent.product!,
                             style: Theme.of(context).textTheme.bodyMedium),
                       ),
 
                     // Choroba
-                    if (event.disease != null && event.disease!.isNotEmpty)
+                    if (resolvedEvent.disease != null && resolvedEvent.disease!.isNotEmpty)
                       _DetailRow(
-                        icon: Icons.sick_outlined,
+                        icon: Icon(Icons.sick_outlined, size: 18, color: Theme.of(context).colorScheme.outline),
                         label: l10n.eventFieldDisease,
-                        child: Text(event.disease!,
+                        child: Text(resolvedEvent.disease!,
                             style: Theme.of(context).textTheme.bodyMedium),
                       ),
 
                     // Notatki
-                    if (event.notes != null && event.notes!.isNotEmpty)
+                    if (resolvedEvent.notes != null && resolvedEvent.notes!.isNotEmpty)
                       _DetailRow(
-                        icon: Icons.notes_outlined,
+                        icon: Icon(Icons.notes_outlined, size: 18, color: Theme.of(context).colorScheme.outline),
                         label: l10n.eventFieldNotes,
-                        child: Text(event.notes!,
+                        child: Text(resolvedEvent.notes!,
                             style: Theme.of(context).textTheme.bodyMedium),
                       ),
 
                     // Data wykonania
-                    if (event.isDone && event.doneAt != null)
+                    if (resolvedEvent.isDone && resolvedEvent.doneAt != null)
                       _DetailRow(
-                        icon: Icons.check_circle_outline,
+                        icon: Icon(Icons.check_circle_outline, size: 18, color: Theme.of(context).colorScheme.outline),
                         label: isPl ? 'Wykonano' : 'Completed',
                         child: Text(
-                          '${AppDateUtils.formatDate(event.doneAt!)}'
-                          '  ·  ${AppDateUtils.formatTime(event.doneAt!)}',
+                          '${AppDateUtils.formatDate(resolvedEvent.doneAt!)}'
+                          '  ·  ${AppDateUtils.formatTime(resolvedEvent.doneAt!)}',
                           style: Theme.of(context).textTheme.bodyMedium,
                         ),
                       ),
 
                     // Powtarzanie
-                    if (event.isVirtual)
+                    if (resolvedEvent.isVirtual)
                       _DetailRow(
-                        icon: Icons.repeat,
+                        icon: Icon(Icons.repeat, size: 18, color: Theme.of(context).colorScheme.outline),
                         label: isPl ? 'Seria' : 'Series',
                         child: Text(
                           isPl ? 'Wydarzenie cykliczne' : 'Recurring event',
@@ -243,21 +258,21 @@ class EventDetailScreen extends ConsumerWidget {
             // Przycisk done/undone
             FilledButton.icon(
               onPressed: () {
-                if (event.isDone) {
-                  repo.markAsUndone(event);
+                if (resolvedEvent.isDone) {
+                  repo.markAsUndone(resolvedEvent);
                 } else {
-                  repo.markAsDone(event);
+                  repo.markAsDone(resolvedEvent);
                 }
                 context.pop();
               },
               icon: Icon(
-                  event.isDone ? Icons.undo : Icons.check_circle_outline),
+                  resolvedEvent.isDone ? Icons.undo : Icons.check_circle_outline),
               label: Text(
-                event.isDone
+                resolvedEvent.isDone
                     ? (isPl ? 'Oznacz jako niewykonane' : 'Mark as undone')
                     : (isPl ? 'Oznacz jako wykonane' : 'Mark as done'),
               ),
-              style: event.isDone
+              style: resolvedEvent.isDone
                   ? FilledButton.styleFrom(
                       backgroundColor:
                           Theme.of(context).colorScheme.surfaceContainerHighest,
@@ -277,7 +292,7 @@ class _DetailRow extends StatelessWidget {
   const _DetailRow(
       {required this.icon, required this.label, required this.child});
 
-  final IconData icon;
+  final Widget icon;
   final String label;
   final Widget child;
 
@@ -288,8 +303,7 @@ class _DetailRow extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon,
-              size: 18, color: Theme.of(context).colorScheme.outline),
+          icon,
           const SizedBox(width: 12),
           SizedBox(
             width: 90,

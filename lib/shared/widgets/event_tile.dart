@@ -13,13 +13,10 @@ import '../../features/events/domain/event_type.dart';
 import '../../features/pets/data/pet_repository.dart';
 import '../../features/pets/domain/pet_model.dart';
 import '../../features/pets/domain/pet_species.dart';
-import 'event_badge.dart';
 
 final _tilePetProvider =
     StreamProvider.autoDispose.family<Pet?, String>((ref, petId) =>
         ref.watch(petRepositoryProvider).watchPet(petId));
-
-Color _tileEventColor(EventType type, BuildContext context) => type.color;
 
 Color _tileSpeciesColor(PetSpecies species) => switch (species) {
       PetSpecies.cat => const Color(0xFF3D7DD8),
@@ -38,11 +35,7 @@ class AppEventTile extends ConsumerWidget {
   });
 
   final PetEvent event;
-
-  /// Czy pokazywać zdjęcie zwierzaka (false w widoku szczegółów zwierzaka).
   final bool showPhoto;
-
-  /// Wygaszona wersja dla minionych/wykonanych wydarzeń.
   final bool muted;
 
   @override
@@ -51,122 +44,85 @@ class AppEventTile extends ConsumerWidget {
     final pet = showPhoto
         ? ref.watch(_tilePetProvider(event.petId)).valueOrNull
         : null;
-    final color = _tileEventColor(event.type, context);
     final repo = ref.read(eventRepositoryProvider);
     final now = DateTime.now();
     final isToday = AppDateUtils.isSameDay(event.dateTime, now);
     final dateLabel = AppDateUtils.smartDate(event.dateTime, locale: locale);
     final timeLabel = AppDateUtils.formatTime(event.dateTime);
 
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      margin: const EdgeInsets.only(bottom: 8),
+    const double avatarSize = 62;
+    const double avatarOverhang = 18;
+
+    Widget card = Card(
+      margin: EdgeInsets.zero,
+      elevation: 3,
+      shadowColor: Colors.black.withValues(alpha: 0.12),
       child: InkWell(
         onTap: () => context.push(
           AppRoutes.eventDetail.replaceFirst(':eventId', event.id),
           extra: event,
         ),
-        child: SizedBox(
-          height: 80,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            showPhoto ? avatarSize + 8 : 12,
+            10,
+            8,
+            10,
+          ),
           child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Kolorowy pasek
-              Container(width: 8, color: color),
-
-              // Zdjęcie zwierzaka (kwadratowe)
-              if (showPhoto)
-                SizedBox(
-                  width: 80,
-                  child: pet?.photoUrl != null
-                      ? CachedNetworkImage(
-                          imageUrl: pet!.photoUrl!,
-                          fit: BoxFit.cover,
-                        )
-                      : ColoredBox(
-                          color: pet != null
-                              ? _tileSpeciesColor(pet.species)
-                              : Theme.of(context).colorScheme.secondaryContainer,
-                          child: Center(
-                            child: Text(
-                              pet != null && pet.name.isNotEmpty
-                                  ? pet.name[0].toUpperCase()
-                                  : '?',
-                              style: const TextStyle(
-                                fontSize: 20,
-                                fontWeight: FontWeight.w600,
-                                color: Colors.white,
-                              ),
-                            ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(event.type.icon, size: 16, color: event.type.color),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            event.title,
+                            style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                  color: muted
+                                      ? Theme.of(context).colorScheme.outline
+                                      : null,
+                                  decoration: event.isDone
+                                      ? TextDecoration.lineThrough
+                                      : null,
+                                ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                ),
-
-              // Treść
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 8, 4, 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        event.title,
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.w600,
-                              color: muted
-                                  ? Theme.of(context).colorScheme.outline
-                                  : null,
-                              decoration: event.isDone
-                                  ? TextDecoration.lineThrough
-                                  : null,
-                            ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 3),
-                      Row(
-                        children: [
-                          if (showPhoto && pet != null) ...[
-                            Text(
-                              pet.name,
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                            Text(
-                              '  ·  ',
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                          ],
-                          EventBadge(type: event.type),
-                        ],
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        '$dateLabel  ·  $timeLabel',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: isToday && !muted
-                                  ? Theme.of(context).colorScheme.error
-                                  : Theme.of(context).colorScheme.outline,
-                              fontWeight: isToday && !muted
-                                  ? FontWeight.bold
-                                  : FontWeight.normal,
-                            ),
-                      ),
-                    ],
-                  ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      '$dateLabel  ·  $timeLabel',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            color: isToday && !muted
+                                ? Theme.of(context).colorScheme.error
+                                : Theme.of(context).colorScheme.outline,
+                            fontWeight: isToday && !muted
+                                ? FontWeight.bold
+                                : FontWeight.normal,
+                          ),
+                    ),
+                  ],
                 ),
               ),
-
-              // Checkbox
+              // Checkbox — zawsze w prawym górnym rogu
               GestureDetector(
                 onTap: () => event.isDone
                     ? repo.markAsUndone(event)
                     : repo.markAsDone(event),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  padding: const EdgeInsets.fromLTRB(8, 2, 8, 0),
                   child: Icon(
                     event.isDone
                         ? Icons.check_circle
@@ -178,6 +134,84 @@ class AppEventTile extends ConsumerWidget {
             ],
           ),
         ),
+      ),
+    );
+
+    if (!showPhoto) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: card,
+      );
+    }
+
+    // Widok listy — avatar + ikona w lewym dolnym rogu
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8, top: avatarOverhang),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          card,
+          Positioned(
+            top: -avatarOverhang,
+            left: 4,
+            child: _PetAvatar(pet: pet, size: avatarSize),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PetAvatar extends StatelessWidget {
+  const _PetAvatar({required this.pet, required this.size});
+  final Pet? pet;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = pet != null
+        ? _tileSpeciesColor(pet!.species)
+        : Theme.of(context).colorScheme.secondaryContainer;
+    final initial = pet != null && pet!.name.isNotEmpty
+        ? pet!.name[0].toUpperCase()
+        : '?';
+
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(
+          color: Theme.of(context).colorScheme.surface,
+          width: 2,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.12),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: ClipOval(
+        child: pet?.photoUrl != null
+            ? CachedNetworkImage(
+                imageUrl: pet!.photoUrl!,
+                fit: BoxFit.cover,
+              )
+            : ColoredBox(
+                color: color,
+                child: Center(
+                  child: Text(
+                    initial,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
       ),
     );
   }

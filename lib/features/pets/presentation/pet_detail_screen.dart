@@ -10,6 +10,7 @@ import '../../../l10n/app_localizations.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
 import '../../../shared/widgets/event_badge.dart';
+import '../../../shared/widgets/gradient_app_bar.dart';
 import '../../../shared/widgets/event_tile.dart';
 import '../../../shared/widgets/pet_avatar.dart';
 import '../../events/data/event_repository.dart';
@@ -81,12 +82,35 @@ class _PetDetailScreenState extends ConsumerState<PetDetailScreen>
         title: Text(l10n.commonConfirmDelete),
         content: Text(l10n.petDeleteConfirm(pet.name)),
         actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: Text(l10n.commonNo)),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: Text(l10n.commonDelete)),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(double.infinity, 48),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: Text(l10n.commonNo),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(double.infinity, 48),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: Text(l10n.commonDelete),
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     );
@@ -109,23 +133,33 @@ class _PetDetailScreenState extends ConsumerState<PetDetailScreen>
       data: (pet) {
         if (pet == null) {
           return Scaffold(
-            appBar: AppBar(),
+            appBar: GradientAppBar(),
             body: const Center(child: Icon(Icons.error)),
           );
         }
         return Scaffold(
+          extendBodyBehindAppBar: true,
           appBar: AppBar(
-            title: Text(pet.name),
+            backgroundColor: Colors.transparent,
+            elevation: 0,
+            iconTheme: const IconThemeData(color: Colors.white),
+            actionsIconTheme: const IconThemeData(color: Colors.white),
             actions: [
-              IconButton(
-                icon: const Icon(Icons.edit_outlined),
-                onPressed: () => context.push(
-                  AppRoutes.petEdit.replaceFirst(':petId', pet.id),
+              Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: _CircleIconButton(
+                  icon: Icons.edit_outlined,
+                  onPressed: () => context.push(
+                    AppRoutes.petEdit.replaceFirst(':petId', pet.id),
+                  ),
                 ),
               ),
-              IconButton(
-                icon: const Icon(Icons.delete_outlined),
-                onPressed: () => _confirmDelete(context, pet, l10n),
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: _CircleIconButton(
+                  icon: Icons.delete_outlined,
+                  onPressed: () => _confirmDelete(context, pet, l10n),
+                ),
               ),
             ],
           ),
@@ -156,15 +190,41 @@ class _PetDetailScreenState extends ConsumerState<PetDetailScreen>
               ),
             ),
           ),
-          floatingActionButton: FloatingActionButton(
-            onPressed: () {
+          floatingActionButton: GestureDetector(
+            onTap: () {
               if (_tabIndex == 0) {
                 context.push('${AppRoutes.eventAdd}?petId=${pet.id}');
               } else {
                 showAddWeightSheet(context, pet.id);
               }
             },
-            child: const Icon(Icons.add),
+            child: Container(
+              width: 84,
+              height: 84,
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.surface,
+                shape: BoxShape.circle,
+              ),
+              padding: const EdgeInsets.all(10),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [Color(0xFF7925B8), Color(0xFF250D4B)],
+                  ),
+                  shape: BoxShape.circle,
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFF571C90).withValues(alpha: 0.45),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: const Icon(Icons.add, color: Colors.white, size: 32),
+              ),
+            ),
           ),
         );
       },
@@ -232,25 +292,24 @@ class _PetInfoHeader extends ConsumerWidget {
       if (pet.breed != null) pet.breed!,
     ].join('  ·  ');
 
-    // Pary danych (label, value) — bez nazwy i gatunku (są wyżej)
-    // (label, value, copyable)
-    final cells = <(String, String, bool)>[
+    // Pary danych (icon, value, copyable)
+    final cells = <(IconData, String, bool)>[
       if (pet.birthDate != null)
-        (l10n.petFieldBirthDate, AppDateUtils.formatDate(pet.birthDate!, locale: locale), false),
+        (Icons.cake_outlined, AppDateUtils.formatDate(pet.birthDate!, locale: locale), false),
       if (pet.birthDate != null)
-        (l10n.petAge, _ageLabel(pet.birthDate!, l10n), false),
+        (Icons.hourglass_empty_outlined, _ageLabel(pet.birthDate!, l10n), false),
       if (pet.sex != null)
-        (l10n.petFieldSex, pet.sex!.label(l10n), false),
+        (Icons.wc_outlined, pet.sex!.label(l10n), false),
       if (pet.color != null)
-        (l10n.petFieldColor, pet.color!, false),
+        (Icons.palette_outlined, pet.color!, false),
       if (pet.coatType != null)
-        (l10n.petFieldCoatType, pet.coatType!, false),
+        (Icons.content_cut_outlined, pet.coatType!, false),
       if (pet.chipNumber != null)
-        (l10n.petFieldChipNumber, pet.chipNumber!, true),
+        (Icons.memory_outlined, pet.chipNumber!, true),
     ];
 
     // Grupuj po 2 w wiersze
-    final rows = <List<(String, String, bool)>>[];
+    final rows = <List<(IconData, String, bool)>>[];
     for (var i = 0; i < cells.length; i += 2) {
       rows.add(cells.sublist(i, i + 2 > cells.length ? cells.length : i + 2));
     }
@@ -258,12 +317,11 @@ class _PetInfoHeader extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Zdjęcie
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: AspectRatio(
+        // Zdjęcie z białym zaokrąglonym paskiem nachodzącym na dół
+        Stack(
+          clipBehavior: Clip.none,
+          children: [
+            AspectRatio(
               aspectRatio: 1.2,
               child: pet.photoUrl != null
                   ? CachedNetworkImage(
@@ -284,29 +342,26 @@ class _PetInfoHeader extends ConsumerWidget {
                       ),
                     ),
             ),
-          ),
-        ),
-
-        // Gradient tła → białe (przezroczysty biały → biały, bez szarości)
-        Container(
-          height: 16,
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                Theme.of(context).colorScheme.surface.withValues(alpha: 0),
-                Theme.of(context).colorScheme.surface,
-              ],
+            Positioned(
+              bottom: 0,
+              left: 0,
+              right: 0,
+              height: 24,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surface,
+                  borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+                ),
+              ),
             ),
-          ),
+          ],
         ),
 
-        // Imię + podtytuł + dane — białe tło
-        ColoredBox(
+        // Imię + podtytuł + dane
+        Container(
           color: Theme.of(context).colorScheme.surface,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -330,9 +385,9 @@ class _PetInfoHeader extends ConsumerWidget {
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Expanded(child: _InfoCell(label: row[0].$1, value: row[0].$2, copyable: row[0].$3)),
+                            Expanded(child: _InfoCell(icon: row[0].$1, value: row[0].$2, copyable: row[0].$3)),
                             if (row.length > 1)
-                              Expanded(child: _InfoCell(label: row[1].$1, value: row[1].$2, copyable: row[1].$3))
+                              Expanded(child: _InfoCell(icon: row[1].$1, value: row[1].$2, copyable: row[1].$3))
                             else
                               const Expanded(child: SizedBox()),
                           ],
@@ -342,7 +397,7 @@ class _PetInfoHeader extends ConsumerWidget {
                     Padding(
                       padding: const EdgeInsets.only(bottom: 10),
                       child: _InfoCell(
-                        label: l10n.petFieldDistinguishingMarks,
+                        icon: Icons.stars_outlined,
                         value: pet.distinguishingMarks!,
                       ),
                     ),
@@ -537,52 +592,64 @@ class _SectionHeader extends StatelessWidget {
 }
 
 class _InfoCell extends StatelessWidget {
-  const _InfoCell({required this.label, required this.value, this.copyable = false});
-  final String label;
+  const _InfoCell({required this.icon, required this.value, this.copyable = false});
+  final IconData icon;
   final String value;
   final bool copyable;
 
   @override
-  Widget build(BuildContext context) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+  Widget build(BuildContext context) => Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Text(
-            label.toUpperCase(),
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.outline,
-                  letterSpacing: 0.5,
-                ),
+          Icon(icon, size: 16, color: const Color(0xFF7925B8)),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(value, style: Theme.of(context).textTheme.bodyMedium),
           ),
-          const SizedBox(height: 2),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: Text(value, style: Theme.of(context).textTheme.bodyMedium),
-              ),
-              if (copyable)
-                GestureDetector(
-                  onTap: () {
-                    Clipboard.setData(ClipboardData(text: value));
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Skopiowano'),
-                        duration: Duration(seconds: 2),
-                        behavior: SnackBarBehavior.floating,
-                      ),
-                    );
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 4),
-                    child: Icon(
-                      Icons.copy_outlined,
-                      size: 16,
-                      color: Theme.of(context).colorScheme.outline,
-                    ),
+          if (copyable)
+            GestureDetector(
+              onTap: () {
+                Clipboard.setData(ClipboardData(text: value));
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Skopiowano'),
+                    duration: Duration(seconds: 2),
+                    behavior: SnackBarBehavior.floating,
                   ),
+                );
+              },
+              child: Padding(
+                padding: const EdgeInsets.only(left: 4),
+                child: Icon(
+                  Icons.copy_outlined,
+                  size: 16,
+                  color: Theme.of(context).colorScheme.outline,
                 ),
-            ],
-          ),
+              ),
+            ),
         ],
       );
+}
+
+class _CircleIconButton extends StatelessWidget {
+  const _CircleIconButton({required this.icon, required this.onPressed});
+
+  final IconData icon;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onPressed,
+      child: Container(
+        width: 36,
+        height: 36,
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.9),
+          shape: BoxShape.circle,
+        ),
+        child: Icon(icon, size: 20, color: const Color(0xFF1A0630)),
+      ),
+    );
+  }
 }

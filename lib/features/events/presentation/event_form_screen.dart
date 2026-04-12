@@ -6,10 +6,14 @@ import 'package:go_router/go_router.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../pets/data/pet_repository.dart';
 import '../../pets/domain/pet_model.dart';
+import '../../products/data/product_repository.dart';
+import '../../products/domain/product_entry.dart';
 import '../data/event_repository.dart';
 import '../domain/event_model.dart';
 import '../domain/event_type.dart';
 import '../domain/recurrence_config.dart';
+import '../../../shared/widgets/gradient_app_bar.dart';
+import '../../../shared/widgets/gradient_button.dart';
 import 'recurrence_section.dart';
 
 final _petsForFormProvider = StreamProvider.autoDispose<List<Pet>>(
@@ -52,6 +56,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
   String? _selectedPetId;
   RecurrenceConfig? _recurrence;
   bool _loading = false;
+  bool _showValidationError = false;
   PetEvent? _event;
 
   bool get _isEditing => widget.initialEvent != null;
@@ -98,8 +103,12 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
   }
 
   Future<void> _submit(AppLocalizations l10n) async {
-    if (!_formKey.currentState!.validate()) return;
-    if (_selectedPetId == null) return;
+    final valid = _formKey.currentState!.validate() && _selectedPetId != null;
+    if (!valid) {
+      setState(() => _showValidationError = true);
+      return;
+    }
+    setState(() => _showValidationError = false);
 
     setState(() => _loading = true);
     final repo = ref.read(eventRepositoryProvider);
@@ -111,11 +120,15 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
     final disease =
         _diseaseCtrl.text.trim().isEmpty ? null : _diseaseCtrl.text.trim();
 
+    final title = _titleCtrl.text.trim().isEmpty
+        ? _type.label(l10n)
+        : _titleCtrl.text.trim();
+
     try {
       if (_isEditing) {
         if (_event != null) {
           await repo.updateEvent(_event!.copyWith(
-            title: _titleCtrl.text.trim(),
+            title: title,
             type: _type,
             dateTime: dateTime,
             notes: _notesCtrl.text.trim().isEmpty
@@ -130,7 +143,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
       } else {
         await repo.addEvent(
           petId: _selectedPetId!,
-          title: _titleCtrl.text.trim(),
+          title: title,
           type: _type,
           dateTime: dateTime,
           notes: _notesCtrl.text.trim().isEmpty
@@ -199,12 +212,18 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
     }
   }
 
+  /// Scala produkty z globalnej bazy (priorytet) z historią własnych wydarzeń.
   Map<String, String?> _buildProductMap(
-      List<PetEvent> events, EventType type) {
+      List<PetEvent> events, EventType type, List<ProductEntry> dbProducts) {
     final map = <String, String?>{};
+    // Baza preparatów — disease z bazy ma priorytet
+    for (final p in dbProducts) {
+      map[p.name] = p.disease;
+    }
+    // Historia — uzupełnia produkty spoza bazy; nie nadpisuje disease z bazy
     for (final e in events) {
       if (e.type == type && (e.product?.isNotEmpty ?? false)) {
-        map[e.product!] = e.disease;
+        map.putIfAbsent(e.product!, () => e.disease);
       }
     }
     return map;
@@ -228,10 +247,13 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
     }
 
     final allEvents = ref.watch(_recentEventsProvider).valueOrNull ?? [];
-    final productMap = _buildProductMap(allEvents, _type);
+    final dbProducts = _hasProduct
+        ? (ref.watch(productsByTypeProvider(_type)).valueOrNull ?? <ProductEntry>[])
+        : <ProductEntry>[];
+    final productMap = _buildProductMap(allEvents, _type, dbProducts);
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: GradientAppBar(
         title: Text(
             _isEditing ? l10n.eventFormEditTitle : l10n.eventFormAddTitle),
         actions: [
@@ -249,16 +271,6 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
           child: ListView(
             padding: const EdgeInsets.all(16),
           children: [
-            // Tytuł
-            TextFormField(
-              controller: _titleCtrl,
-              maxLength: 100,
-              decoration: InputDecoration(labelText: l10n.eventFieldTitle),
-              validator: (v) =>
-                  (v == null || v.trim().isEmpty) ? '!' : null,
-            ),
-            const SizedBox(height: 16),
-
             // Typ
             DropdownButtonFormField<EventType>(
               value: _type,
@@ -272,11 +284,37 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
               onChanged: (v) {
                 setState(() {
                   _type = v!;
-                  // Wyczyść pola niezwiązane z nowym typem
                   if (!_hasProduct) _productCtrl.clear();
                   if (!_hasDisease) _diseaseCtrl.clear();
                 });
               },
+            ),
+            const SizedBox(height: 16),
+
+            // Zwierzę
+            petsAsync.when(
+              loading: () => const LinearProgressIndicator(),
+              error: (_, __) => const SizedBox(),
+              data: (pets) => DropdownButtonFormField<String>(
+                value: _selectedPetId,
+                decoration: InputDecoration(labelText: l10n.eventFieldPet),
+                items: pets
+                    .map((p) => DropdownMenuItem(
+                          value: p.id,
+                          child: Text(p.name),
+                        ))
+                    .toList(),
+                onChanged: (v) => setState(() => _selectedPetId = v),
+                validator: (v) => v == null ? l10n.formFieldRequired : null,
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            // Tytuł (opcjonalny — fallback: nazwa typu)
+            TextFormField(
+              controller: _titleCtrl,
+              maxLength: 100,
+              decoration: InputDecoration(labelText: l10n.eventFieldTitle),
             ),
             const SizedBox(height: 16),
 
@@ -304,30 +342,10 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
               TextFormField(
                 controller: _diseaseCtrl,
                 maxLength: 100,
-                decoration:
-                    InputDecoration(labelText: l10n.eventFieldDisease),
+                decoration: InputDecoration(labelText: l10n.eventFieldDisease),
               ),
               const SizedBox(height: 16),
             ],
-
-            // Zwierzę
-            petsAsync.when(
-              loading: () => const LinearProgressIndicator(),
-              error: (_, __) => const SizedBox(),
-              data: (pets) => DropdownButtonFormField<String>(
-                value: _selectedPetId,
-                decoration: InputDecoration(labelText: l10n.eventFieldPet),
-                items: pets
-                    .map((p) => DropdownMenuItem(
-                          value: p.id,
-                          child: Text(p.name),
-                        ))
-                    .toList(),
-                onChanged: (v) => setState(() => _selectedPetId = v),
-                validator: (v) => v == null ? '!' : null,
-              ),
-            ),
-            const SizedBox(height: 16),
 
             // Data
             _PickerField(
@@ -399,13 +417,26 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
 
             const SizedBox(height: 24),
 
-            FilledButton(
+            if (_showValidationError)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(
+                  l10n.formValidationRequired,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.error,
+                    fontSize: 13,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ),
+
+            GradientButton(
               onPressed: _loading ? null : () => _submit(l10n),
               child: _loading
                   ? const SizedBox(
                       height: 20,
                       width: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2),
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                     )
                   : Text(l10n.commonSave),
             ),
@@ -530,7 +561,7 @@ class _ProductAutocomplete extends StatelessWidget {
           controller: ctrl,
           focusNode: fn,
           maxLength: 100,
-          decoration: InputDecoration(labelText: label),
+          decoration: InputDecoration(labelText: label, counterText: ''),
           onFieldSubmitted: (_) => onFieldSubmitted(),
         );
       },

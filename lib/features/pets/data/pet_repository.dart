@@ -14,6 +14,14 @@ part 'pet_repository.g.dart';
 // ignore: deprecated_member_use_from_same_package
 PetRepository petRepository(PetRepositoryRef ref) => PetRepository();
 
+/// Globalny stream zwierząt — keepAlive, preładowany podczas splash screena.
+final petsStreamProvider = StreamProvider<List<Pet>>((ref) {
+  ref.keepAlive();
+  final user = FirebaseAuth.instance.currentUser;
+  if (user == null) return const Stream.empty();
+  return ref.read(petRepositoryProvider).watchPets();
+});
+
 class PetRepository {
   final _firestore = FirebaseFirestore.instance;
   final _auth = FirebaseAuth.instance;
@@ -31,9 +39,12 @@ class PetRepository {
           .collection(AppConstants.petsCollection);
 
   Stream<List<Pet>> watchPets() => _collection
-      .orderBy('name')
       .snapshots()
-      .map((snap) => snap.docs.map(Pet.fromFirestore).toList());
+      .map((snap) {
+        final pets = snap.docs.map(Pet.fromFirestore).toList();
+        pets.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+        return pets;
+      });
 
   Stream<Pet?> watchPet(String petId) => _collection
       .doc(petId)

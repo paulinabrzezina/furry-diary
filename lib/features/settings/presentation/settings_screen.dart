@@ -6,6 +6,8 @@ import '../../../core/providers/locale_provider.dart';
 import '../../../core/router/app_router.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../auth/data/auth_repository.dart';
+import '../../auth/data/user_repository.dart';
+import '../../../shared/widgets/gradient_app_bar.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -16,9 +18,10 @@ class SettingsScreen extends ConsumerWidget {
     final auth = ref.read(authRepositoryProvider);
     final email = auth.currentUser?.email ?? '';
     final currentLocale = ref.watch(localeProvider);
+    final userProfile = ref.watch(currentUserProfileProvider).valueOrNull;
 
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.settingsTitle)),
+      appBar: GradientAppBar(title: Text(l10n.settingsTitle)),
       body: ListView(
         children: [
           // Konto
@@ -50,6 +53,18 @@ class SettingsScreen extends ConsumerWidget {
             selected: currentLocale.languageCode == 'en',
           ),
           const Divider(),
+
+          // Panel admina
+          if (userProfile?.isAdmin == true) ...[
+            ListTile(
+              leading: Icon(Icons.admin_panel_settings,
+                  color: Theme.of(context).colorScheme.primary),
+              title: const Text('Panel admina'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => context.push(AppRoutes.admin),
+            ),
+            const Divider(),
+          ],
 
           // Wyloguj
           ListTile(

@@ -4,6 +4,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../../../l10n/app_localizations.dart';
+import '../../../shared/widgets/gradient_app_bar.dart';
 
 class ChipScannerScreen extends StatefulWidget {
   const ChipScannerScreen({super.key});
@@ -57,7 +58,7 @@ class _ChipScannerScreenState extends State<ChipScannerScreen> {
     final isPl = l10n.localeName == 'pl';
 
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.chipScannerTitle)),
+      appBar: GradientAppBar(title: Text(l10n.chipScannerTitle)),
       body: switch (_permissionGranted) {
         null => const Center(child: CircularProgressIndicator()),
         false => Center(

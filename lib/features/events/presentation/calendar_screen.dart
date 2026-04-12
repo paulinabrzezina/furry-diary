@@ -8,6 +8,7 @@ import '../../../core/router/app_router.dart';
 import '../../../core/utils/date_utils.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../shared/widgets/event_tile.dart';
+import '../../../shared/widgets/gradient_app_bar.dart';
 import '../data/event_repository.dart';
 import '../domain/event_model.dart';
 import '../domain/event_type.dart';
@@ -77,7 +78,7 @@ class CalendarScreen extends ConsumerWidget {
     final allEvents = ref.watch(_eventsForMonthProvider).valueOrNull ?? [];
 
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.eventsCalendarTitle)),
+      appBar: GradientAppBar(title: Text(l10n.eventsCalendarTitle)),
       body: Column(
         children: [
           TableCalendar<PetEvent>(
@@ -89,6 +90,7 @@ class CalendarScreen extends ConsumerWidget {
                 selectedDay != null &&
                 AppDateUtils.isSameDay(d, selectedDay),
             calendarFormat: CalendarFormat.month,
+            headerStyle: const HeaderStyle(formatButtonVisible: false),
 
             // Ładuje wydarzenia dla danego dnia (do markerów)
             eventLoader: (day) => allEvents

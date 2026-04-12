@@ -2,6 +2,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import 'user_repository.dart';
+
 part 'auth_repository.g.dart';
 
 @riverpod
@@ -18,14 +20,28 @@ class AuthRepository {
   Future<UserCredential> signIn({
     required String email,
     required String password,
-  }) =>
-      _auth.signInWithEmailAndPassword(email: email, password: password);
+  }) async {
+    final credential = await _auth.signInWithEmailAndPassword(
+        email: email, password: password);
+    await UserRepository().createProfile(
+      uid: credential.user!.uid,
+      email: email,
+    );
+    return credential;
+  }
 
   Future<UserCredential> register({
     required String email,
     required String password,
-  }) =>
-      _auth.createUserWithEmailAndPassword(email: email, password: password);
+  }) async {
+    final credential = await _auth.createUserWithEmailAndPassword(
+        email: email, password: password);
+    await UserRepository().createProfile(
+      uid: credential.user!.uid,
+      email: email,
+    );
+    return credential;
+  }
 
   Future<void> sendPasswordResetEmail(String email) =>
       _auth.sendPasswordResetEmail(email: email);
