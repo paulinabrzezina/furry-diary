@@ -5,6 +5,7 @@ import 'package:permission_handler/permission_handler.dart';
 
 import '../../../l10n/app_localizations.dart';
 import '../../../shared/widgets/gradient_app_bar.dart';
+import '../../../shared/widgets/gradient_button.dart';
 
 class ChipScannerScreen extends StatefulWidget {
   const ChipScannerScreen({super.key});
@@ -78,10 +79,16 @@ class _ChipScannerScreenState extends State<ChipScannerScreen> {
                     style: Theme.of(context).textTheme.bodyMedium,
                   ),
                   const SizedBox(height: 24),
-                  FilledButton.icon(
+                  GradientButton(
                     onPressed: openAppSettings,
-                    icon: const Icon(Icons.settings_outlined),
-                    label: Text(isPl ? 'Otwórz ustawienia' : 'Open settings'),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(Icons.settings_outlined),
+                        const SizedBox(width: 8),
+                        Text(isPl ? 'Otwórz ustawienia' : 'Open settings'),
+                      ],
+                    ),
                   ),
                 ],
               ),

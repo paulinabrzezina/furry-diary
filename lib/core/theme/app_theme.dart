@@ -23,6 +23,9 @@ abstract final class AppTheme {
         colorScheme: ColorScheme.fromSeed(
           seedColor: _seed,
           brightness: Brightness.light,
+        ).copyWith(
+          primary: _seed,
+          onPrimary: Colors.white,
         ),
         scaffoldBackgroundColor: Colors.transparent,
         appBarTheme: const AppBarTheme(
@@ -80,6 +83,9 @@ abstract final class AppTheme {
         colorScheme: ColorScheme.fromSeed(
           seedColor: _seed,
           brightness: Brightness.dark,
+        ).copyWith(
+          primary: _seed,
+          onPrimary: Colors.white,
         ),
         scaffoldBackgroundColor: Colors.transparent,
         appBarTheme: const AppBarTheme(

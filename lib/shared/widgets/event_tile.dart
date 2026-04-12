@@ -78,8 +78,12 @@ class AppEventTile extends ConsumerWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Icon(event.type.icon, size: 16, color: event.type.color),
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Icon(event.type.icon, size: 16, color: event.type.color),
+                        ),
                         const SizedBox(width: 6),
                         Expanded(
                           child: Text(
@@ -93,14 +97,16 @@ class AppEventTile extends ConsumerWidget {
                                       ? TextDecoration.lineThrough
                                       : null,
                                 ),
-                            maxLines: 1,
+                            maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
                       ],
                     ),
                     const SizedBox(height: 3),
-                    Text(
+                    Padding(
+                      padding: const EdgeInsets.only(left: 22),
+                      child: Text(
                       '$dateLabel  ·  $timeLabel',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -112,6 +118,7 @@ class AppEventTile extends ConsumerWidget {
                                 ? FontWeight.bold
                                 : FontWeight.normal,
                           ),
+                      ),
                     ),
                   ],
                 ),

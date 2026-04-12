@@ -58,7 +58,7 @@ class HomeScreen extends ConsumerWidget {
               ],
 
               _SectionHeader(
-                icon: const PawSvgIcon(size: 18),
+                icon: PawSvgIcon(size: 18, color: Theme.of(context).colorScheme.primary),
                 title: l10n.petsListTitle,
               ),
               const SizedBox(height: 8),
@@ -90,8 +90,12 @@ class _SectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        icon,
+        Padding(
+          padding: const EdgeInsets.only(bottom: 2),
+          child: icon,
+        ),
         const SizedBox(width: 8),
         Text(
           title,

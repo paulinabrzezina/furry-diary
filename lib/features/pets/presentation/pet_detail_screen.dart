@@ -11,6 +11,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 
 import '../../../shared/widgets/event_badge.dart';
 import '../../../shared/widgets/gradient_app_bar.dart';
+import '../../../shared/widgets/gradient_button.dart';
 import '../../../shared/widgets/event_tile.dart';
 import '../../../shared/widgets/pet_avatar.dart';
 import '../../events/data/event_repository.dart';
@@ -98,13 +99,7 @@ class _PetDetailScreenState extends ConsumerState<PetDetailScreen>
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: FilledButton(
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size(double.infinity, 48),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                  ),
+                child: GradientButton(
                   onPressed: () => Navigator.pop(ctx, true),
                   child: Text(l10n.commonDelete),
                 ),

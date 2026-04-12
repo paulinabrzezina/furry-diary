@@ -5,8 +5,8 @@ import 'package:go_router/go_router.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/utils/date_utils.dart';
 import '../../../l10n/app_localizations.dart';
-import '../../../shared/widgets/event_badge.dart';
 import '../../../shared/widgets/gradient_app_bar.dart';
+import '../../../shared/widgets/gradient_button.dart';
 import '../../../shared/widgets/paw_svg_icon.dart';
 import '../../../shared/widgets/pet_avatar.dart';
 import '../../pets/data/pet_repository.dart';
@@ -19,7 +19,6 @@ final _eventPetProvider =
     StreamProvider.autoDispose.family<Pet?, String>((ref, petId) =>
         ref.watch(petRepositoryProvider).watchPet(petId));
 
-Color _eventDetailColor(EventType type, BuildContext context) => type.color;
 
 final _eventByIdProvider =
     StreamProvider.autoDispose.family<PetEvent?, String>((ref, eventId) =>
@@ -94,8 +93,7 @@ class EventDetailScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final resolvedEvent = event ??
-        ref.watch(_eventByIdProvider(eventId)).valueOrNull;
+    final resolvedEvent = ref.watch(_eventByIdProvider(eventId)).valueOrNull ?? event;
 
     if (resolvedEvent == null) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
@@ -104,7 +102,6 @@ class EventDetailScreen extends ConsumerWidget {
     final l10n = AppLocalizations.of(context);
     final isPl = l10n.localeName == 'pl';
     final pet = ref.watch(_eventPetProvider(resolvedEvent.petId)).valueOrNull;
-    final color = _eventDetailColor(resolvedEvent.type, context);
     final repo = ref.read(eventRepositoryProvider);
 
     return Scaffold(
@@ -131,35 +128,32 @@ class EventDetailScreen extends ConsumerWidget {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            // Kolorowy pasek + typ
+            // Ikona + tytuł
             Card(
-              clipBehavior: Clip.antiAlias,
-              child: IntrinsicHeight(
+              elevation: 3,
+              shadowColor: Colors.black.withValues(alpha: 0.12),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
                 child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(width: 8, color: color),
-                    const SizedBox(width: 16),
                     Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            resolvedEvent.title,
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleMedium
-                                ?.copyWith(
-                                  fontWeight: FontWeight.bold,
-                                  decoration: resolvedEvent.isDone
-                                      ? TextDecoration.lineThrough
-                                      : null,
-                                ),
-                          ),
-                          const SizedBox(height: 6),
-                          EventBadge(type: resolvedEvent.type),
-                        ],
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Icon(resolvedEvent.type.icon, size: 20, color: resolvedEvent.type.color),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        resolvedEvent.title,
+                        style: Theme.of(context)
+                            .textTheme
+                            .titleMedium
+                            ?.copyWith(
+                              fontWeight: FontWeight.bold,
+                              decoration: resolvedEvent.isDone
+                                  ? TextDecoration.lineThrough
+                                  : null,
+                            ),
                       ),
                     ),
                   ],
@@ -170,6 +164,8 @@ class EventDetailScreen extends ConsumerWidget {
 
             // Szczegóły
             Card(
+              elevation: 3,
+              shadowColor: Colors.black.withValues(alpha: 0.12),
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Column(
@@ -177,8 +173,7 @@ class EventDetailScreen extends ConsumerWidget {
                     // Zwierzę
                     if (pet != null)
                       _DetailRow(
-                        icon: PawSvgIcon(size: 18, color: Theme.of(context).colorScheme.outline),
-                        label: isPl ? 'Zwierzę' : 'Pet',
+                        icon: PawSvgIcon(size: 18, color: const Color(0xFF7925B8)),
                         child: Row(
                           children: [
                             PetAvatar(pet: pet, radius: 12),
@@ -191,8 +186,7 @@ class EventDetailScreen extends ConsumerWidget {
 
                     // Data i czas
                     _DetailRow(
-                      icon: Icon(Icons.calendar_today_outlined, size: 18, color: Theme.of(context).colorScheme.outline),
-                      label: isPl ? 'Data' : 'Date',
+                      icon: const Icon(Icons.calendar_today_outlined, size: 18, color: Color(0xFF7925B8)),
                       child: Text(
                         '${AppDateUtils.formatDate(resolvedEvent.dateTime)}'
                         '  ·  ${AppDateUtils.formatTime(resolvedEvent.dateTime)}',
@@ -203,8 +197,7 @@ class EventDetailScreen extends ConsumerWidget {
                     // Preparat
                     if (resolvedEvent.product != null && resolvedEvent.product!.isNotEmpty)
                       _DetailRow(
-                        icon: Icon(Icons.medical_services_outlined, size: 18, color: Theme.of(context).colorScheme.outline),
-                        label: l10n.eventFieldProduct,
+                        icon: const Icon(Icons.medical_services_outlined, size: 18, color: Color(0xFF7925B8)),
                         child: Text(resolvedEvent.product!,
                             style: Theme.of(context).textTheme.bodyMedium),
                       ),
@@ -212,8 +205,7 @@ class EventDetailScreen extends ConsumerWidget {
                     // Choroba
                     if (resolvedEvent.disease != null && resolvedEvent.disease!.isNotEmpty)
                       _DetailRow(
-                        icon: Icon(Icons.sick_outlined, size: 18, color: Theme.of(context).colorScheme.outline),
-                        label: l10n.eventFieldDisease,
+                        icon: const Icon(Icons.sick_outlined, size: 18, color: Color(0xFF7925B8)),
                         child: Text(resolvedEvent.disease!,
                             style: Theme.of(context).textTheme.bodyMedium),
                       ),
@@ -221,8 +213,7 @@ class EventDetailScreen extends ConsumerWidget {
                     // Notatki
                     if (resolvedEvent.notes != null && resolvedEvent.notes!.isNotEmpty)
                       _DetailRow(
-                        icon: Icon(Icons.notes_outlined, size: 18, color: Theme.of(context).colorScheme.outline),
-                        label: l10n.eventFieldNotes,
+                        icon: const Icon(Icons.notes_outlined, size: 18, color: Color(0xFF7925B8)),
                         child: Text(resolvedEvent.notes!,
                             style: Theme.of(context).textTheme.bodyMedium),
                       ),
@@ -230,8 +221,7 @@ class EventDetailScreen extends ConsumerWidget {
                     // Data wykonania
                     if (resolvedEvent.isDone && resolvedEvent.doneAt != null)
                       _DetailRow(
-                        icon: Icon(Icons.check_circle_outline, size: 18, color: Theme.of(context).colorScheme.outline),
-                        label: isPl ? 'Wykonano' : 'Completed',
+                        icon: const Icon(Icons.check_circle_outline, size: 18, color: Color(0xFF7925B8)),
                         child: Text(
                           '${AppDateUtils.formatDate(resolvedEvent.doneAt!)}'
                           '  ·  ${AppDateUtils.formatTime(resolvedEvent.doneAt!)}',
@@ -242,8 +232,7 @@ class EventDetailScreen extends ConsumerWidget {
                     // Powtarzanie
                     if (resolvedEvent.isVirtual)
                       _DetailRow(
-                        icon: Icon(Icons.repeat, size: 18, color: Theme.of(context).colorScheme.outline),
-                        label: isPl ? 'Seria' : 'Series',
+                        icon: const Icon(Icons.repeat, size: 18, color: Color(0xFF7925B8)),
                         child: Text(
                           isPl ? 'Wydarzenie cykliczne' : 'Recurring event',
                           style: Theme.of(context).textTheme.bodyMedium,
@@ -256,31 +245,36 @@ class EventDetailScreen extends ConsumerWidget {
             const SizedBox(height: 16),
 
             // Przycisk done/undone
-            FilledButton.icon(
-              onPressed: () {
-                if (resolvedEvent.isDone) {
+            if (resolvedEvent.isDone)
+              OutlinedButton.icon(
+                onPressed: () {
                   repo.markAsUndone(resolvedEvent);
-                } else {
+                  context.pop();
+                },
+                icon: const Icon(Icons.undo),
+                label: Text(isPl ? 'Oznacz jako niewykonane' : 'Mark as undone'),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(double.infinity, 48),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+              )
+            else
+              GradientButton(
+                onPressed: () {
                   repo.markAsDone(resolvedEvent);
-                }
-                context.pop();
-              },
-              icon: Icon(
-                  resolvedEvent.isDone ? Icons.undo : Icons.check_circle_outline),
-              label: Text(
-                resolvedEvent.isDone
-                    ? (isPl ? 'Oznacz jako niewykonane' : 'Mark as undone')
-                    : (isPl ? 'Oznacz jako wykonane' : 'Mark as done'),
+                  context.pop();
+                },
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(Icons.check_circle_outline),
+                    const SizedBox(width: 8),
+                    Text(isPl ? 'Oznacz jako wykonane' : 'Mark as done'),
+                  ],
+                ),
               ),
-              style: resolvedEvent.isDone
-                  ? FilledButton.styleFrom(
-                      backgroundColor:
-                          Theme.of(context).colorScheme.surfaceContainerHighest,
-                      foregroundColor:
-                          Theme.of(context).colorScheme.onSurface,
-                    )
-                  : null,
-            ),
           ],
         ),
       ),
@@ -289,11 +283,9 @@ class EventDetailScreen extends ConsumerWidget {
 }
 
 class _DetailRow extends StatelessWidget {
-  const _DetailRow(
-      {required this.icon, required this.label, required this.child});
+  const _DetailRow({required this.icon, required this.child});
 
   final Widget icon;
-  final String label;
   final Widget child;
 
   @override
@@ -305,15 +297,6 @@ class _DetailRow extends StatelessWidget {
         children: [
           icon,
           const SizedBox(width: 12),
-          SizedBox(
-            width: 90,
-            child: Text(
-              label,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.outline,
-                  ),
-            ),
-          ),
           Expanded(child: child),
         ],
       ),
