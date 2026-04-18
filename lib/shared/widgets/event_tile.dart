@@ -1,4 +1,5 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -6,25 +7,18 @@ import 'package:go_router/go_router.dart';
 import '../../core/providers/locale_provider.dart';
 import '../../core/router/app_router.dart';
 import '../../core/utils/date_utils.dart';
-import '../../l10n/app_localizations.dart';
 import '../../features/events/data/event_repository.dart';
 import '../../features/events/domain/event_model.dart';
 import '../../features/events/domain/event_type.dart';
 import '../../features/pets/data/pet_repository.dart';
 import '../../features/pets/domain/pet_model.dart';
 import '../../features/pets/domain/pet_species.dart';
+import 'paw_svg_icon.dart';
 
 final _tilePetProvider =
     StreamProvider.autoDispose.family<Pet?, String>((ref, petId) =>
         ref.watch(petRepositoryProvider).watchPet(petId));
 
-Color _tileSpeciesColor(PetSpecies species) => switch (species) {
-      PetSpecies.cat => const Color(0xFF3D7DD8),
-      PetSpecies.dog => const Color(0xFF4CAF82),
-      PetSpecies.rabbit => const Color(0xFFE07B54),
-      PetSpecies.hamster => const Color(0xFFD4A843),
-      PetSpecies.other => const Color(0xFF78909C),
-    };
 
 class AppEventTile extends ConsumerWidget {
   const AppEventTile({
@@ -41,8 +35,8 @@ class AppEventTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final locale = ref.watch(localeProvider).languageCode;
-    final pet = showPhoto
-        ? ref.watch(_tilePetProvider(event.petId)).valueOrNull
+    final pet = showPhoto && event.petId != null
+        ? ref.watch(_tilePetProvider(event.petId!)).valueOrNull
         : null;
     final repo = ref.read(eventRepositoryProvider);
     final now = DateTime.now();
@@ -161,7 +155,11 @@ class AppEventTile extends ConsumerWidget {
           Positioned(
             top: -avatarOverhang,
             left: 4,
-            child: _PetAvatar(pet: pet, size: avatarSize),
+            child: _PetAvatar(
+              pet: pet,
+              size: avatarSize,
+              hasPet: event.petId != null,
+            ),
           ),
         ],
       ),
@@ -170,18 +168,78 @@ class AppEventTile extends ConsumerWidget {
 }
 
 class _PetAvatar extends StatelessWidget {
-  const _PetAvatar({required this.pet, required this.size});
+  const _PetAvatar({
+    required this.pet,
+    required this.size,
+    this.hasPet = true,
+  });
   final Pet? pet;
   final double size;
+  final bool hasPet;
 
   @override
   Widget build(BuildContext context) {
     final color = pet != null
-        ? _tileSpeciesColor(pet!.species)
+        ? pet!.species.color
         : Theme.of(context).colorScheme.secondaryContainer;
-    final initial = pet != null && pet!.name.isNotEmpty
-        ? pet!.name[0].toUpperCase()
-        : '?';
+
+    Widget inner;
+    if (!hasPet) {
+      inner = DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFFDDD8F8), Color(0xFF9480E0)],
+          ),
+        ),
+        child: Center(
+          child: PawSvgIcon(
+            size: size * 0.48,
+            color: Colors.white,
+          ),
+        ),
+      );
+    } else if (pet?.photoUrl != null) {
+      inner = CachedNetworkImage(
+        imageUrl: pet!.photoUrl!,
+        fit: BoxFit.cover,
+      );
+    } else {
+      final svgAsset = pet?.species.svgAsset;
+      final initial = pet != null && pet!.name.isNotEmpty
+          ? pet!.name[0].toUpperCase()
+          : '?';
+      inner = DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFFDDD8F8), Color(0xFF9480E0)],
+          ),
+        ),
+        child: Center(
+          child: svgAsset != null
+              ? SvgPicture.asset(
+                  svgAsset,
+                  width: size * 0.52,
+                  height: size * 0.52,
+                  colorFilter: const ColorFilter.mode(
+                    Colors.white,
+                    BlendMode.srcIn,
+                  ),
+                )
+              : Text(
+                  initial,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white,
+                  ),
+                ),
+        ),
+      );
+    }
 
     return Container(
       width: size,
@@ -200,26 +258,7 @@ class _PetAvatar extends StatelessWidget {
           ),
         ],
       ),
-      child: ClipOval(
-        child: pet?.photoUrl != null
-            ? CachedNetworkImage(
-                imageUrl: pet!.photoUrl!,
-                fit: BoxFit.cover,
-              )
-            : ColoredBox(
-                color: color,
-                child: Center(
-                  child: Text(
-                    initial,
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
-              ),
-      ),
+      child: ClipOval(child: inner),
     );
   }
 }

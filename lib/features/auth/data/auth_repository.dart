@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import 'user_repository.dart';
@@ -41,6 +42,25 @@ class AuthRepository {
       email: email,
     );
     return credential;
+  }
+
+  /// Logowanie przez Google. Zwraca null jeśli użytkownik anulował.
+  Future<UserCredential?> signInWithGoogle() async {
+    final googleUser = await GoogleSignIn().signIn();
+    if (googleUser == null) return null; // anulowane
+
+    final googleAuth = await googleUser.authentication;
+    final credential = GoogleAuthProvider.credential(
+      accessToken: googleAuth.accessToken,
+      idToken: googleAuth.idToken,
+    );
+
+    final userCredential = await _auth.signInWithCredential(credential);
+    await UserRepository().createProfile(
+      uid: userCredential.user!.uid,
+      email: userCredential.user!.email ?? '',
+    );
+    return userCredential;
   }
 
   Future<void> sendPasswordResetEmail(String email) =>

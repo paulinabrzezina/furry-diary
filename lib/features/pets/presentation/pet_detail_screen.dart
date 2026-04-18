@@ -8,6 +8,7 @@ import '../../../core/router/app_router.dart';
 import '../../../core/utils/date_utils.dart';
 import '../../../l10n/app_localizations.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../../shared/widgets/event_badge.dart';
 import '../../../shared/widgets/gradient_app_bar.dart';
@@ -72,11 +73,54 @@ class _PetDetailScreenState extends ConsumerState<PetDetailScreen>
     return l10n.petAgeMonths(totalMonths);
   }
 
+  Future<void> _showShareDialog(BuildContext context, Pet pet) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => _SharePetDialog(pet: pet),
+    );
+  }
+
   Future<void> _confirmDelete(
     BuildContext context,
     Pet pet,
     AppLocalizations l10n,
   ) async {
+    final repo = ref.read(petRepositoryProvider);
+
+    // Zwierzak ma wielu właścicieli — zapytaj o zakres usunięcia
+    if (pet.ownerIds.length > 1) {
+      final result = await showDialog<_DeleteChoice>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(l10n.commonConfirmDelete),
+          content: Text(l10n.petDeleteSharedConfirm(pet.name)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(l10n.commonCancel),
+            ),
+            OutlinedButton(
+              onPressed: () => Navigator.pop(ctx, _DeleteChoice.leaveOnly),
+              child: Text(l10n.petLeaveOnly),
+            ),
+            GradientButton(
+              onPressed: () => Navigator.pop(ctx, _DeleteChoice.forEveryone),
+              child: Text(l10n.petDeleteForEveryone),
+            ),
+          ],
+        ),
+      );
+      if (result == null || !context.mounted) return;
+      context.go(AppRoutes.petsList);
+      if (result == _DeleteChoice.forEveryone) {
+        repo.deletePet(pet.id);
+      } else {
+        repo.leavePet(pet.id);
+      }
+      return;
+    }
+
+    // Jedyny właściciel — standardowy dialog
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -111,7 +155,7 @@ class _PetDetailScreenState extends ConsumerState<PetDetailScreen>
     );
     if (confirm == true && context.mounted) {
       context.go(AppRoutes.petsList);
-      ref.read(petRepositoryProvider).deletePet(pet.id);
+      repo.deletePet(pet.id);
     }
   }
 
@@ -140,6 +184,13 @@ class _PetDetailScreenState extends ConsumerState<PetDetailScreen>
             iconTheme: const IconThemeData(color: Colors.white),
             actionsIconTheme: const IconThemeData(color: Colors.white),
             actions: [
+              Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: _CircleIconButton(
+                  icon: Icons.person_add_outlined,
+                  onPressed: () => _showShareDialog(context, pet),
+                ),
+              ),
               Padding(
                 padding: const EdgeInsets.only(right: 4),
                 child: _CircleIconButton(
@@ -256,14 +307,6 @@ class _PetInfoHeader extends ConsumerWidget {
   const _PetInfoHeader({required this.pet});
   final Pet pet;
 
-  static Color _speciesColor(PetSpecies species) => switch (species) {
-        PetSpecies.cat => const Color(0xFF3D7DD8),
-        PetSpecies.dog => const Color(0xFF4CAF82),
-        PetSpecies.rabbit => const Color(0xFFE07B54),
-        PetSpecies.hamster => const Color(0xFFD4A843),
-        PetSpecies.other => const Color(0xFF78909C),
-      };
-
   String _ageLabel(DateTime birthDate, AppLocalizations l10n) {
     final years = AppDateUtils.ageInYears(birthDate);
     final totalMonths = AppDateUtils.ageInMonths(birthDate);
@@ -323,17 +366,34 @@ class _PetInfoHeader extends ConsumerWidget {
                       imageUrl: pet.photoUrl!,
                       fit: BoxFit.cover,
                     )
-                  : ColoredBox(
-                      color: _speciesColor(pet.species),
-                      child: Center(
-                        child: Text(
-                          initials,
-                          style: const TextStyle(
-                            fontSize: 72,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.white,
-                          ),
+                  : DecoratedBox(
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [Color(0xFFDDD8F8), Color(0xFF9480E0)],
                         ),
+                      ),
+                      child: Align(
+                        alignment: const Alignment(0, 0.4),
+                        child: pet.species.svgAsset != null
+                            ? SvgPicture.asset(
+                                pet.species.svgAsset!,
+                                width: 128,
+                                height: 128,
+                                colorFilter: const ColorFilter.mode(
+                                  Colors.white,
+                                  BlendMode.srcIn,
+                                ),
+                              )
+                            : Text(
+                                initials,
+                                style: const TextStyle(
+                                  fontSize: 72,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white,
+                                ),
+                              ),
                       ),
                     ),
             ),
@@ -645,6 +705,111 @@ class _CircleIconButton extends StatelessWidget {
         ),
         child: Icon(icon, size: 20, color: const Color(0xFF1A0630)),
       ),
+    );
+  }
+}
+
+// ── Enum wyboru zakresu usunięcia ─────────────────────────────────────────────
+
+enum _DeleteChoice { leaveOnly, forEveryone }
+
+// ── Dialog udostępniania zwierzaka ────────────────────────────────────────────
+
+class _SharePetDialog extends ConsumerStatefulWidget {
+  const _SharePetDialog({required this.pet});
+  final Pet pet;
+
+  @override
+  ConsumerState<_SharePetDialog> createState() => _SharePetDialogState();
+}
+
+class _SharePetDialogState extends ConsumerState<_SharePetDialog> {
+  final _emailCtrl = TextEditingController();
+  final _formKey = GlobalKey<FormState>();
+  bool _loading = false;
+
+  @override
+  void dispose() {
+    _emailCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() => _loading = true);
+
+    try {
+      await ref
+          .read(petRepositoryProvider)
+          .sharePet(widget.pet.id, _emailCtrl.text.trim());
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+
+    if (!mounted) return;
+    Navigator.of(context).pop();
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Zwierzę zostało udostępnione.'),
+        behavior: SnackBarBehavior.floating,
+        duration: Duration(seconds: 3),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isPl = AppLocalizations.of(context).localeName == 'pl';
+
+    return AlertDialog(
+      title: Row(
+        children: [
+          const Icon(Icons.person_add_outlined, size: 22),
+          const SizedBox(width: 10),
+          Text(isPl ? 'Udostępnij zwierzaka' : 'Share pet'),
+        ],
+      ),
+      content: Form(
+        key: _formKey,
+        child: TextFormField(
+          controller: _emailCtrl,
+          autofocus: true,
+          keyboardType: TextInputType.emailAddress,
+          decoration: InputDecoration(
+            labelText: isPl ? 'Adres e-mail' : 'E-mail address',
+            prefixIcon: const Icon(Icons.email_outlined),
+          ),
+          validator: (v) {
+            if (v == null || v.trim().isEmpty) {
+              return isPl ? 'Podaj adres e-mail' : 'Enter an e-mail address';
+            }
+            if (!RegExp(r'^[^@]+@[^@]+\.[^@]+').hasMatch(v.trim())) {
+              return isPl ? 'Nieprawidłowy adres e-mail' : 'Invalid e-mail address';
+            }
+            return null;
+          },
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _loading ? null : () => Navigator.of(context).pop(),
+          child: Text(isPl ? 'Anuluj' : 'Cancel'),
+        ),
+        FilledButton(
+          onPressed: _loading ? null : _submit,
+          child: _loading
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                )
+              : Text(isPl ? 'Udostępnij' : 'Share'),
+        ),
+      ],
     );
   }
 }

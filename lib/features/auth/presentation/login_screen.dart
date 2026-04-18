@@ -26,6 +26,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _emailCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
   bool _loading = false;
+  bool _googleLoading = false;
   String? _errorMessage;
   bool _obscurePassword = true;
 
@@ -59,8 +60,26 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           _ => l10n.authErrorGeneric,
         };
       });
+    } catch (_) {
+      // Inny błąd (np. sieciowy) — pokaż ogólny komunikat
+      if (mounted) setState(() => _errorMessage = l10n.authErrorGeneric);
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _signInWithGoogle() async {
+    setState(() {
+      _googleLoading = true;
+      _errorMessage = null;
+    });
+    try {
+      await ref.read(authRepositoryProvider).signInWithGoogle();
+    } on Exception catch (_) {
+      if (!mounted) return;
+      setState(() => _errorMessage = AppLocalizations.of(context).authErrorGeneric);
+    } finally {
+      if (mounted) setState(() => _googleLoading = false);
     }
   }
 
@@ -256,6 +275,62 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                           )
                         : Text(l10n.authLoginButton),
+                  ),
+                  const SizedBox(height: 12),
+
+                  // Separator
+                  Row(
+                    children: [
+                      const Expanded(child: Divider()),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Text(
+                          l10n.authOrSeparator,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.outline,
+                          ),
+                        ),
+                      ),
+                      const Expanded(child: Divider()),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+
+                  // Przycisk Google
+                  OutlinedButton(
+                    onPressed: (_loading || _googleLoading) ? null : _signInWithGoogle,
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(double.infinity, 48),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      backgroundColor: Colors.white,
+                      side: const BorderSide(color: Color(0xFFDDDDDD)),
+                    ),
+                    child: _googleLoading
+                        ? const SizedBox(
+                            height: 20,
+                            width: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              SvgPicture.asset(
+                                'assets/icons/google.svg',
+                                width: 20,
+                                height: 20,
+                              ),
+                              const SizedBox(width: 10),
+                              Text(
+                                l10n.authContinueWithGoogle,
+                                style: const TextStyle(
+                                  color: Color(0xFF3C4043),
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ),
                   ),
                   const SizedBox(height: 16),
 

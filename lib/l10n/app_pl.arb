@@ -44,6 +44,8 @@
   "authErrorWrongPassword": "Nieprawidłowe hasło.",
   "authErrorEmailInUse": "Ten adres e-mail jest już zajęty.",
   "authErrorGeneric": "Błąd uwierzytelniania. Spróbuj ponownie.",
+  "authOrSeparator": "lub",
+  "authContinueWithGoogle": "Kontynuuj z Google",
 
   "petsListTitle": "Moje zwierzęta",
   "petsListEmpty": "Nie dodano jeszcze żadnych zwierząt.",
@@ -72,6 +74,14 @@
   "petChangePhoto": "Zmień zdjęcie",
   "petAddPhoto": "Dodaj zdjęcie",
   "petDeleteConfirm": "Czy na pewno chcesz usunąć {petName}?",
+  "petDeleteSharedConfirm": "{petName} ma wielu właścicieli. Czy chcesz usunąć zwierzaka tylko u siebie, czy dla wszystkich?",
+  "@petDeleteSharedConfirm": {
+    "placeholders": {
+      "petName": { "type": "String" }
+    }
+  },
+  "petDeleteForEveryone": "Usuń dla wszystkich",
+  "petLeaveOnly": "Usuń tylko u mnie",
   "@petDeleteConfirm": {
     "placeholders": {
       "petName": { "type": "String" }

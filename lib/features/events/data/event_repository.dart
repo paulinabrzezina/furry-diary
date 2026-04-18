@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/services/notification_service.dart';
+import '../../pets/data/pet_repository.dart' show authUserProvider;
 import '../domain/event_model.dart';
 import '../domain/event_type.dart';
 import '../domain/recurrence_config.dart' show RecurrenceConfig, RecurrenceType;
@@ -25,10 +26,11 @@ final eventTemplatesProvider = StreamProvider.autoDispose<List<PetEvent>>(
   },
 );
 
-/// Globalny stream nadchodzących wydarzeń — keepAlive, preładowany podczas splash screena.
+/// Globalny stream nadchodzących wydarzeń.
+/// Reaguje na zmiany auth — resetuje się przy zmianie użytkownika.
 final upcomingEventsProvider = StreamProvider<List<PetEvent>>((ref) {
-  ref.keepAlive();
-  final user = FirebaseAuth.instance.currentUser;
+  final authState = ref.watch(authUserProvider);
+  final user = authState.valueOrNull;
   if (user == null) return const Stream.empty();
 
   final now = DateTime.now();
@@ -46,6 +48,7 @@ final upcomingEventsProvider = StreamProvider<List<PetEvent>>((ref) {
     return all.take(50).toList();
   });
 });
+
 
 /// Generuje wirtualne wystąpienia z szablonów dla podanego przedziału czasu.
 /// Funkcja czysto transformacyjna — zero callów do bazy.
@@ -185,7 +188,7 @@ class EventRepository {
           .toList());
 
   Future<PetEvent> addEvent({
-    required String petId,
+    String? petId,
     required String title,
     required EventType type,
     required DateTime dateTime,

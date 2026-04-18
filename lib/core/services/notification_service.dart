@@ -61,6 +61,28 @@ class NotificationService {
     );
   }
 
+  /// Pokaż powiadomienie natychmiast (bez planowania).
+  Future<void> showNow({
+    required int id,
+    required String title,
+    required String body,
+  }) async {
+    await _plugin.show(
+      id,
+      title,
+      body,
+      const NotificationDetails(
+        android: AndroidNotificationDetails(
+          AppConstants.notificationChannelId,
+          AppConstants.notificationChannelName,
+          channelDescription: AppConstants.notificationChannelDesc,
+          importance: Importance.high,
+          priority: Priority.high,
+        ),
+      ),
+    );
+  }
+
   /// Anuluj powiadomienie po id.
   Future<void> cancelNotification(int id) async {
     await _plugin.cancel(id);

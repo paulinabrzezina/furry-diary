@@ -12,6 +12,9 @@ abstract final class AppConstants {
   // Lokalizacja
   static const String defaultLocale = 'pl';
 
+  // Udostępnianie / powiadomienia in-app
+  static const String notificationsCollection = 'notifications';
+
   // Powiadomienia
   static const String notificationChannelId = 'furry_diary_channel';
   static const String notificationChannelName = 'FurryDiary';

@@ -3,18 +3,55 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../features/events/presentation/calendar_screen.dart';
+import '../../features/pets/data/pet_repository.dart';
 import '../../l10n/app_localizations.dart';
 import '../../shared/widgets/paw_svg_icon.dart';
 import '../router/app_router.dart';
+import '../services/notification_service.dart';
 
-class MainShell extends ConsumerWidget {
+class MainShell extends ConsumerStatefulWidget {
   const MainShell({super.key, required this.child});
 
   final Widget child;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<MainShell> createState() => _MainShellState();
+}
+
+class _MainShellState extends ConsumerState<MainShell> {
+  @override
+  Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final isPl = l10n.localeName == 'pl';
+
+    // Nasłuch na powiadomienia o udostępnionych zwierzakach
+    ref.listen<AsyncValue<List<Map<String, dynamic>>>>(
+      pendingNotificationsProvider,
+      (_, next) {
+        next.whenData((notifications) {
+          for (final n in notifications) {
+            final docId = n['_docId'] as String;
+            final petName = n['petName'] as String? ?? '';
+            final fromEmail = n['fromEmail'] as String? ?? '';
+
+            // Powiadomienie systemowe
+            final notifId = docId.hashCode & 0x7FFFFFFF;
+            NotificationService.instance.showNow(
+              id: notifId,
+              title: isPl ? 'Nowy zwierzak!' : 'New pet!',
+              body: isPl
+                  ? '$fromEmail udostępnił(a) Ci zwierzaka: $petName'
+                  : '$fromEmail shared a pet with you: $petName',
+            );
+
+            // Oznacz jako przeczytane
+            ref.read(petRepositoryProvider).markNotificationRead(docId);
+          }
+        });
+      },
+    );
+
+    final child = widget.child;
     final location = GoRouterState.of(context).matchedLocation;
     final isCalendar = location.startsWith(AppRoutes.calendar);
     final calendarDate = isCalendar ? ref.watch(calendarSelectedDayProvider) : null;
@@ -107,6 +144,7 @@ class _CustomNavBar extends StatelessWidget {
                     selectedIcon: Icons.home,
                     selected: selectedIndex == 0,
                     onTap: () => onTap(0),
+                    iconSize: 30,
                   ),
                   _NavItem(
                     svgIcon: true,
@@ -176,6 +214,7 @@ class _NavItem extends StatelessWidget {
     this.svgIcon = false,
     required this.selected,
     required this.onTap,
+    this.iconSize = 26,
   });
 
   final IconData? icon;
@@ -183,6 +222,7 @@ class _NavItem extends StatelessWidget {
   final bool svgIcon;
   final bool selected;
   final VoidCallback onTap;
+  final double iconSize;
 
   @override
   Widget build(BuildContext context) {
@@ -198,10 +238,10 @@ class _NavItem extends StatelessWidget {
           padding: const EdgeInsets.only(bottom: 10),
           child: Center(
             child: svgIcon
-                ? PawSvgIcon(size: 26, color: color)
+                ? PawSvgIcon(size: iconSize, color: color)
                 : Icon(
                     selected ? (selectedIcon ?? icon!) : icon!,
-                    size: 26,
+                    size: iconSize,
                     color: color,
                   ),
           ),

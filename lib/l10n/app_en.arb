@@ -45,6 +45,8 @@
   "authErrorWrongPassword": "Incorrect password.",
   "authErrorEmailInUse": "This e-mail is already in use.",
   "authErrorGeneric": "Authentication error. Please try again.",
+  "authOrSeparator": "or",
+  "authContinueWithGoogle": "Continue with Google",
 
   "petsListTitle": "My Pets",
   "petsListEmpty": "You haven't added any pets yet.",
@@ -73,6 +75,14 @@
   "petChangePhoto": "Change photo",
   "petAddPhoto": "Add photo",
   "petDeleteConfirm": "Are you sure you want to delete {petName}?",
+  "petDeleteSharedConfirm": "{petName} has multiple owners. Do you want to remove it only for yourself, or delete it for everyone?",
+  "@petDeleteSharedConfirm": {
+    "placeholders": {
+      "petName": { "type": "String" }
+    }
+  },
+  "petDeleteForEveryone": "Delete for everyone",
+  "petLeaveOnly": "Remove only for me",
   "@petDeleteConfirm": {
     "placeholders": {
       "petName": { "type": "String" }

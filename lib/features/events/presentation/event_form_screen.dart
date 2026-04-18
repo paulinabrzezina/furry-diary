@@ -103,7 +103,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
   }
 
   Future<void> _submit(AppLocalizations l10n) async {
-    final valid = _formKey.currentState!.validate() && _selectedPetId != null;
+    final valid = _formKey.currentState!.validate();
     if (!valid) {
       setState(() => _showValidationError = true);
       return;
@@ -142,7 +142,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
         }
       } else {
         await repo.addEvent(
-          petId: _selectedPetId!,
+          petId: _selectedPetId,
           title: title,
           type: _type,
           dateTime: dateTime,
@@ -298,14 +298,17 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
               data: (pets) => DropdownButtonFormField<String>(
                 value: _selectedPetId,
                 decoration: InputDecoration(labelText: l10n.eventFieldPet),
-                items: pets
-                    .map((p) => DropdownMenuItem(
-                          value: p.id,
-                          child: Text(p.name),
-                        ))
-                    .toList(),
+                items: [
+                  DropdownMenuItem<String>(
+                    value: null,
+                    child: Text(l10n.localeName == 'pl' ? 'Brak' : 'None'),
+                  ),
+                  ...pets.map((p) => DropdownMenuItem(
+                        value: p.id,
+                        child: Text(p.name),
+                      )),
+                ],
                 onChanged: (v) => setState(() => _selectedPetId = v),
-                validator: (v) => v == null ? l10n.formFieldRequired : null,
               ),
             ),
             const SizedBox(height: 16),

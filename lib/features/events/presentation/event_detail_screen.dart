@@ -7,7 +7,6 @@ import '../../../core/utils/date_utils.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../shared/widgets/gradient_app_bar.dart';
 import '../../../shared/widgets/gradient_button.dart';
-import '../../../shared/widgets/paw_svg_icon.dart';
 import '../../../shared/widgets/pet_avatar.dart';
 import '../../pets/data/pet_repository.dart';
 import '../../pets/domain/pet_model.dart';
@@ -101,7 +100,9 @@ class EventDetailScreen extends ConsumerWidget {
 
     final l10n = AppLocalizations.of(context);
     final isPl = l10n.localeName == 'pl';
-    final pet = ref.watch(_eventPetProvider(resolvedEvent.petId)).valueOrNull;
+    final pet = resolvedEvent.petId != null
+        ? ref.watch(_eventPetProvider(resolvedEvent.petId!)).valueOrNull
+        : null;
     final repo = ref.read(eventRepositoryProvider);
 
     return Scaffold(
@@ -128,27 +129,39 @@ class EventDetailScreen extends ConsumerWidget {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            // Ikona + tytuł
+            // Awatar zwierzaka na górze
+            if (pet != null) ...[
+              Center(
+                child: Column(
+                  children: [
+                    PetAvatar(pet: pet, radius: 44),
+                    const SizedBox(height: 8),
+                    Text(
+                      pet.name,
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
+
+            // Tytuł + szczegóły — jedna karta
             Card(
               elevation: 3,
               shadowColor: Colors.black.withValues(alpha: 0.12),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: Icon(resolvedEvent.type.icon, size: 20, color: resolvedEvent.type.color),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
+              child: Column(
+                children: [
+                  // Tytuł
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
                       child: Text(
                         resolvedEvent.title,
-                        style: Theme.of(context)
-                            .textTheme
-                            .titleMedium
-                            ?.copyWith(
+                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
                               fontWeight: FontWeight.bold,
                               decoration: resolvedEvent.isDone
                                   ? TextDecoration.lineThrough
@@ -156,90 +169,87 @@ class EventDetailScreen extends ConsumerWidget {
                             ),
                       ),
                     ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
+                  ),
 
-            // Szczegóły
-            Card(
-              elevation: 3,
-              shadowColor: Colors.black.withValues(alpha: 0.12),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Column(
-                  children: [
-                    // Zwierzę
-                    if (pet != null)
-                      _DetailRow(
-                        icon: PawSvgIcon(size: 18, color: const Color(0xFF7925B8)),
-                        child: Row(
-                          children: [
-                            PetAvatar(pet: pet, radius: 12),
-                            const SizedBox(width: 8),
-                            Text(pet.name,
+                  Divider(
+                    height: 1,
+                    indent: 16,
+                    endIndent: 16,
+                    color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.45),
+                  ),
+
+                  // Szczegóły
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Column(
+                      children: [
+                        // Typ wydarzenia — pierwsza pozycja
+                        _DetailRow(
+                          icon: Icon(resolvedEvent.type.icon, size: 18, color: resolvedEvent.type.color),
+                          child: Text(
+                            resolvedEvent.type.label(l10n),
+                            style: Theme.of(context).textTheme.bodyMedium,
+                          ),
+                        ),
+
+                        // Data i czas
+                        _DetailRow(
+                          icon: const Icon(Icons.calendar_today_outlined, size: 18, color: Color(0xFF7925B8)),
+                          child: Text(
+                            '${AppDateUtils.formatDate(resolvedEvent.dateTime)}'
+                            '  ·  ${AppDateUtils.formatTime(resolvedEvent.dateTime)}',
+                            style: Theme.of(context).textTheme.bodyMedium,
+                          ),
+                        ),
+
+                        // Preparat
+                        if (resolvedEvent.product != null && resolvedEvent.product!.isNotEmpty)
+                          _DetailRow(
+                            icon: const Icon(Icons.medical_services_outlined, size: 18, color: Color(0xFF7925B8)),
+                            child: Text(resolvedEvent.product!,
                                 style: Theme.of(context).textTheme.bodyMedium),
-                          ],
-                        ),
-                      ),
+                          ),
 
-                    // Data i czas
-                    _DetailRow(
-                      icon: const Icon(Icons.calendar_today_outlined, size: 18, color: Color(0xFF7925B8)),
-                      child: Text(
-                        '${AppDateUtils.formatDate(resolvedEvent.dateTime)}'
-                        '  ·  ${AppDateUtils.formatTime(resolvedEvent.dateTime)}',
-                        style: Theme.of(context).textTheme.bodyMedium,
-                      ),
+                        // Choroba
+                        if (resolvedEvent.disease != null && resolvedEvent.disease!.isNotEmpty)
+                          _DetailRow(
+                            icon: const Icon(Icons.sick_outlined, size: 18, color: Color(0xFF7925B8)),
+                            child: Text(resolvedEvent.disease!,
+                                style: Theme.of(context).textTheme.bodyMedium),
+                          ),
+
+                        // Notatki
+                        if (resolvedEvent.notes != null && resolvedEvent.notes!.isNotEmpty)
+                          _DetailRow(
+                            icon: const Icon(Icons.notes_outlined, size: 18, color: Color(0xFF7925B8)),
+                            child: Text(resolvedEvent.notes!,
+                                style: Theme.of(context).textTheme.bodyMedium),
+                          ),
+
+                        // Data wykonania
+                        if (resolvedEvent.isDone && resolvedEvent.doneAt != null)
+                          _DetailRow(
+                            icon: const Icon(Icons.check_circle_outline, size: 18, color: Color(0xFF7925B8)),
+                            child: Text(
+                              '${AppDateUtils.formatDate(resolvedEvent.doneAt!)}'
+                              '  ·  ${AppDateUtils.formatTime(resolvedEvent.doneAt!)}',
+                              style: Theme.of(context).textTheme.bodyMedium,
+                            ),
+                          ),
+
+                        // Powtarzanie
+                        if (resolvedEvent.isVirtual)
+                          _DetailRow(
+                            icon: const Icon(Icons.repeat, size: 18, color: Color(0xFF7925B8)),
+                            child: Text(
+                              isPl ? 'Wydarzenie cykliczne' : 'Recurring event',
+                              style: Theme.of(context).textTheme.bodyMedium,
+                            ),
+                          ),
+                      ],
                     ),
-
-                    // Preparat
-                    if (resolvedEvent.product != null && resolvedEvent.product!.isNotEmpty)
-                      _DetailRow(
-                        icon: const Icon(Icons.medical_services_outlined, size: 18, color: Color(0xFF7925B8)),
-                        child: Text(resolvedEvent.product!,
-                            style: Theme.of(context).textTheme.bodyMedium),
-                      ),
-
-                    // Choroba
-                    if (resolvedEvent.disease != null && resolvedEvent.disease!.isNotEmpty)
-                      _DetailRow(
-                        icon: const Icon(Icons.sick_outlined, size: 18, color: Color(0xFF7925B8)),
-                        child: Text(resolvedEvent.disease!,
-                            style: Theme.of(context).textTheme.bodyMedium),
-                      ),
-
-                    // Notatki
-                    if (resolvedEvent.notes != null && resolvedEvent.notes!.isNotEmpty)
-                      _DetailRow(
-                        icon: const Icon(Icons.notes_outlined, size: 18, color: Color(0xFF7925B8)),
-                        child: Text(resolvedEvent.notes!,
-                            style: Theme.of(context).textTheme.bodyMedium),
-                      ),
-
-                    // Data wykonania
-                    if (resolvedEvent.isDone && resolvedEvent.doneAt != null)
-                      _DetailRow(
-                        icon: const Icon(Icons.check_circle_outline, size: 18, color: Color(0xFF7925B8)),
-                        child: Text(
-                          '${AppDateUtils.formatDate(resolvedEvent.doneAt!)}'
-                          '  ·  ${AppDateUtils.formatTime(resolvedEvent.doneAt!)}',
-                          style: Theme.of(context).textTheme.bodyMedium,
-                        ),
-                      ),
-
-                    // Powtarzanie
-                    if (resolvedEvent.isVirtual)
-                      _DetailRow(
-                        icon: const Icon(Icons.repeat, size: 18, color: Color(0xFF7925B8)),
-                        child: Text(
-                          isPl ? 'Wydarzenie cykliczne' : 'Recurring event',
-                          style: Theme.of(context).textTheme.bodyMedium,
-                        ),
-                      ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 16),

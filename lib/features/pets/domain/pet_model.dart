@@ -19,10 +19,12 @@ class Pet extends Equatable {
     this.distinguishingMarks,
     this.chipNumber,
     this.extraFields = const {},
+    this.ownerIds = const [],
   });
 
   final String id;
   final String userId;
+  final List<String> ownerIds;
   final String name;
   final PetSpecies species;
   final String? photoUrl;
@@ -37,9 +39,11 @@ class Pet extends Equatable {
 
   factory Pet.fromFirestore(DocumentSnapshot doc) {
     final data = doc.data() as Map<String, dynamic>;
+    final uid = data['userId'] as String;
     return Pet(
       id: doc.id,
-      userId: data['userId'] as String,
+      userId: uid,
+      ownerIds: (data['ownerIds'] as List<dynamic>?)?.cast<String>() ?? [uid],
       name: data['name'] as String,
       species: PetSpecies.fromString(data['species'] as String? ?? 'other'),
       photoUrl: data['photoUrl'] as String?,
@@ -57,6 +61,7 @@ class Pet extends Equatable {
 
   Map<String, dynamic> toFirestore() => {
         'userId': userId,
+        'ownerIds': ownerIds.isEmpty ? [userId] : ownerIds,
         'name': name,
         'species': species.name,
         'photoUrl': photoUrl,
@@ -83,10 +88,12 @@ class Pet extends Equatable {
     String? distinguishingMarks,
     String? chipNumber,
     Map<String, dynamic>? extraFields,
+    List<String>? ownerIds,
   }) =>
       Pet(
         id: id,
         userId: userId,
+        ownerIds: ownerIds ?? this.ownerIds,
         name: name ?? this.name,
         species: species ?? this.species,
         photoUrl: photoUrl ?? this.photoUrl,
@@ -102,7 +109,7 @@ class Pet extends Equatable {
 
   @override
   List<Object?> get props => [
-        id, userId, name, species, photoUrl, birthDate,
+        id, userId, ownerIds, name, species, photoUrl, birthDate,
         sex, breed, color, coatType, distinguishingMarks, chipNumber,
         extraFields,
       ];

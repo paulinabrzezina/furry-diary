@@ -1,8 +1,8 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../features/pets/domain/pet_model.dart';
-import '../../features/pets/domain/pet_species.dart';
 
 class PetAvatar extends StatelessWidget {
   const PetAvatar({super.key, required this.pet, this.radius = 28});
@@ -19,30 +19,37 @@ class PetAvatar extends StatelessWidget {
       );
     }
 
-    // Fallback: inicjały imienia z kolorem zależnym od gatunku
-    final trimmed = pet.name.trim();
-    final initials = trimmed.isEmpty ? '?' : trimmed[0].toUpperCase();
-    final bg = _speciesColor(pet.species);
+    final svgAsset = pet.species.svgAsset;
+    final iconSize = radius * 0.9;
 
-    return CircleAvatar(
-      radius: radius,
-      backgroundColor: bg,
-      child: Text(
-        initials,
-        style: TextStyle(
-          fontSize: radius * 0.85,
-          fontWeight: FontWeight.w600,
-          color: Colors.white,
+    return Container(
+      width: radius * 2,
+      height: radius * 2,
+      decoration: const BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFFDDD8F8), Color(0xFF9480E0)],
         ),
+      ),
+      child: Center(
+        child: svgAsset != null
+            ? SvgPicture.asset(
+                svgAsset,
+                width: iconSize,
+                height: iconSize,
+                colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn),
+              )
+            : Text(
+                pet.name.trim().isEmpty ? '?' : pet.name.trim()[0].toUpperCase(),
+                style: TextStyle(
+                  fontSize: radius * 0.85,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white,
+                ),
+              ),
       ),
     );
   }
-
-  static Color _speciesColor(PetSpecies species) => switch (species) {
-        PetSpecies.cat => const Color(0xFF3D7DD8),    // blue
-        PetSpecies.dog => const Color(0xFF4CAF82),    // teal green
-        PetSpecies.rabbit => const Color(0xFFE07B54),  // terra cotta
-        PetSpecies.hamster => const Color(0xFFD4A843), // amber
-        PetSpecies.other => const Color(0xFF78909C),   // blue grey
-      };
 }

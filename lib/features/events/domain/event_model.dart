@@ -10,7 +10,7 @@ class PetEvent extends Equatable {
   const PetEvent({
     required this.id,
     required this.userId,
-    required this.petId,
+    this.petId,
     required this.title,
     required this.type,
     required this.dateTime,
@@ -30,7 +30,7 @@ class PetEvent extends Equatable {
 
   final String id;
   final String userId;
-  final String petId;
+  final String? petId;
   final String title;
   final EventType type;
   final DateTime dateTime;
@@ -71,7 +71,7 @@ class PetEvent extends Equatable {
     return PetEvent(
       id: doc.id,
       userId: data['userId'] as String,
-      petId: data['petId'] as String,
+      petId: data['petId'] as String?,
       title: data['title'] as String,
       type: EventType.fromString(data['type'] as String? ?? 'other'),
       dateTime: (data['dateTime'] as Timestamp).toDate(),
@@ -115,6 +115,7 @@ class PetEvent extends Equatable {
       };
 
   PetEvent copyWith({
+    Object? petId = _sentinel,
     String? title,
     EventType? type,
     DateTime? dateTime,
@@ -134,7 +135,7 @@ class PetEvent extends Equatable {
       PetEvent(
         id: id,
         userId: userId,
-        petId: petId,
+        petId: petId == _sentinel ? this.petId : petId as String?,
         title: title ?? this.title,
         type: type ?? this.type,
         dateTime: dateTime ?? this.dateTime,

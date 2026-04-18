@@ -19,7 +19,7 @@ class GradientButton extends StatelessWidget {
   static const _gradientDisabled = LinearGradient(
     begin: Alignment.centerLeft,
     end: Alignment.centerRight,
-    colors: [Color(0xFF9E9E9E), Color(0xFF757575)],
+    colors: [Color(0xFF571C90), Color(0xFF250D4B)],
   );
 
   @override

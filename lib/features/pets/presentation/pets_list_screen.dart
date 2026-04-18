@@ -1,4 +1,3 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -9,11 +8,6 @@ import '../../../shared/widgets/gradient_app_bar.dart';
 import '../../../shared/widgets/paw_svg_icon.dart';
 import '../../../shared/widgets/polaroid_pet_card.dart';
 import '../data/pet_repository.dart';
-import '../domain/pet_model.dart';
-
-final _petsListProvider = StreamProvider<List<Pet>>(
-  (ref) => ref.watch(petRepositoryProvider).watchPets(),
-);
 
 class PetsListScreen extends ConsumerWidget {
   const PetsListScreen({super.key});
@@ -21,7 +15,7 @@ class PetsListScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
-    final petsAsync = ref.watch(_petsListProvider);
+    final petsAsync = ref.watch(petsStreamProvider);
 
     return Scaffold(
       appBar: GradientAppBar(

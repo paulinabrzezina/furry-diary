@@ -36,7 +36,7 @@ class _SplashScreenState extends State<SplashScreen>
     _loaderController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2000),
-    )..repeat();
+    )..forward();
 
     _progress = CurvedAnimation(
       parent: _loaderController,
@@ -165,13 +165,6 @@ class _SplashScreenState extends State<SplashScreen>
               },
             ),
             const SizedBox(height: 12),
-            const Text(
-              'Loading...',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 16,
-              ),
-            ),
           ],
         );
       },

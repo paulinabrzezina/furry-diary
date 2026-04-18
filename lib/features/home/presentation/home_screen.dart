@@ -72,7 +72,7 @@ class HomeScreen extends ConsumerWidget {
                   childAspectRatio: 0.82,
                 ),
                 itemCount: pets.length,
-                itemBuilder: (_, i) => PolaroidPetCard(pet: pets[i]),
+                itemBuilder: (_, i) => PolaroidPetCard(pet: pets[i], iconSize: 48),
               ),
             ],
           );

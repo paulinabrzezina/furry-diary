@@ -1,31 +1,16 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/router/app_router.dart';
 import '../../features/pets/domain/pet_model.dart';
-import '../../features/pets/domain/pet_species.dart';
 
 class PolaroidPetCard extends StatelessWidget {
-  const PolaroidPetCard({super.key, required this.pet});
+  const PolaroidPetCard({super.key, required this.pet, this.iconSize = 72});
 
   final Pet pet;
-
-  static Color _speciesColor(PetSpecies species) => switch (species) {
-        PetSpecies.cat => const Color(0xFF3D7DD8),
-        PetSpecies.dog => const Color(0xFF4CAF82),
-        PetSpecies.rabbit => const Color(0xFFE07B54),
-        PetSpecies.hamster => const Color(0xFFD4A843),
-        PetSpecies.other => const Color(0xFF78909C),
-      };
-
-  static String _speciesEmoji(PetSpecies species) => switch (species) {
-        PetSpecies.cat => '🐱',
-        PetSpecies.dog => '🐶',
-        PetSpecies.rabbit => '🐰',
-        PetSpecies.hamster => '🐹',
-        PetSpecies.other => '🐾',
-      };
+  final double iconSize;
 
   @override
   Widget build(BuildContext context) {
@@ -53,28 +38,35 @@ class PolaroidPetCard extends StatelessWidget {
                           imageUrl: pet.photoUrl!,
                           fit: BoxFit.cover,
                         )
-                      : ColoredBox(
-                          color: _speciesColor(pet.species),
-                          child: Center(
-                            child: Text(
-                              initials,
-                              style: const TextStyle(
-                                fontSize: 36,
-                                fontWeight: FontWeight.w600,
-                                color: Colors.white,
-                              ),
+                      : DecoratedBox(
+                          decoration: const BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [Color(0xFFDDD8F8), Color(0xFF9480E0)],
                             ),
                           ),
+                          child: Center(
+                            child: pet.species.svgAsset != null
+                                ? SvgPicture.asset(
+                                    pet.species.svgAsset!,
+                                    width: iconSize,
+                                    height: iconSize,
+                                    colorFilter: const ColorFilter.mode(
+                                      Colors.white,
+                                      BlendMode.srcIn,
+                                    ),
+                                  )
+                                : Text(
+                                    initials,
+                                    style: const TextStyle(
+                                      fontSize: 36,
+                                      fontWeight: FontWeight.w600,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                          ),
                         ),
-                ),
-              ),
-              // Emoji gatunku — lewy górny róg
-              Positioned(
-                top: 6,
-                left: 6,
-                child: Text(
-                  _speciesEmoji(pet.species),
-                  style: const TextStyle(fontSize: 16),
                 ),
               ),
               // Pill z imieniem — nachodzi na dół zdjęcia
