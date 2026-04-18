@@ -87,9 +87,6 @@ class AppEventTile extends ConsumerWidget {
                                   color: muted
                                       ? Theme.of(context).colorScheme.outline
                                       : null,
-                                  decoration: event.isDone
-                                      ? TextDecoration.lineThrough
-                                      : null,
                                 ),
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
@@ -179,10 +176,6 @@ class _PetAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = pet != null
-        ? pet!.species.color
-        : Theme.of(context).colorScheme.secondaryContainer;
-
     Widget inner;
     if (!hasPet) {
       inner = DecoratedBox(
@@ -211,12 +204,8 @@ class _PetAvatar extends StatelessWidget {
           ? pet!.name[0].toUpperCase()
           : '?';
       inner = DecoratedBox(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFFDDD8F8), Color(0xFF9480E0)],
-          ),
+        decoration: BoxDecoration(
+          gradient: pet?.species.gradient ?? PetSpecies.cat.gradient,
         ),
         child: Center(
           child: svgAsset != null

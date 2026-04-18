@@ -1,9 +1,14 @@
 import 'dart:io';
 
 import 'package:firebase_storage/firebase_storage.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import '../constants/app_constants.dart';
+
+final storageServiceProvider = Provider<StorageService>(
+  (ref) => StorageService.instance,
+);
 
 class StorageService {
   StorageService._();

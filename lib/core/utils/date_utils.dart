@@ -54,4 +54,14 @@ abstract final class AppDateUtils {
 
   static bool isSameDay(DateTime a, DateTime b) =>
       a.year == b.year && a.month == b.month && a.day == b.day;
+
+  /// Parsuje datę z query parametru URL z walidacją zakresu 2000–2100.
+  /// Zwraca null dla nieprawidłowych lub poza-zakresowych dat.
+  static DateTime? parseUrlDate(String? raw) {
+    if (raw == null) return null;
+    final dt = DateTime.tryParse(raw);
+    if (dt == null) return null;
+    if (dt.year < 2000 || dt.year > 2100) return null;
+    return dt;
+  }
 }

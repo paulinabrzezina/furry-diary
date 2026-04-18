@@ -39,12 +39,8 @@ class PolaroidPetCard extends StatelessWidget {
                           fit: BoxFit.cover,
                         )
                       : DecoratedBox(
-                          decoration: const BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: [Color(0xFFDDD8F8), Color(0xFF9480E0)],
-                            ),
+                          decoration: BoxDecoration(
+                            gradient: pet.species.gradient,
                           ),
                           child: Center(
                             child: pet.species.svgAsset != null

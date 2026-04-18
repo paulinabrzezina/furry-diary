@@ -25,13 +25,9 @@ class PetAvatar extends StatelessWidget {
     return Container(
       width: radius * 2,
       height: radius * 2,
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         shape: BoxShape.circle,
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFFDDD8F8), Color(0xFF9480E0)],
-        ),
+        gradient: pet.species.gradient,
       ),
       child: Center(
         child: svgAsset != null

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../core/theme/app_theme.dart';
+
 class GradientButton extends StatelessWidget {
   const GradientButton({
     super.key,
@@ -10,24 +12,12 @@ class GradientButton extends StatelessWidget {
   final VoidCallback? onPressed;
   final Widget child;
 
-  static const _gradient = LinearGradient(
-    begin: Alignment.centerLeft,
-    end: Alignment.centerRight,
-    colors: [Color(0xFF571C90), Color(0xFF250D4B)],
-  );
-
-  static const _gradientDisabled = LinearGradient(
-    begin: Alignment.centerLeft,
-    end: Alignment.centerRight,
-    colors: [Color(0xFF571C90), Color(0xFF250D4B)],
-  );
-
   @override
   Widget build(BuildContext context) {
     final enabled = onPressed != null;
     return DecoratedBox(
       decoration: BoxDecoration(
-        gradient: enabled ? _gradient : _gradientDisabled,
+        gradient: AppTheme.gradientButton.scale(enabled ? 1.0 : 0.5),
         borderRadius: BorderRadius.circular(8),
       ),
       child: ElevatedButton(

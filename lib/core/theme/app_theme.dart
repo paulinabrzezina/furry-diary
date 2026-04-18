@@ -4,6 +4,13 @@ abstract final class AppTheme {
   // Seed z palety splash screena
   static const _seed = Color(0xFF7925B8);
 
+  // Gradient przycisku głównego (GradientButton)
+  static const gradientButton = LinearGradient(
+    begin: Alignment.centerLeft,
+    end: Alignment.centerRight,
+    colors: [Color(0xFF571C90), Color(0xFF250D4B)],
+  );
+
   // Tło aplikacji — jasny tryb: wyraźna lawenda
   static const gradientLight = LinearGradient(
     begin: Alignment.topCenter,

@@ -3,20 +3,39 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../../../core/constants/app_constants.dart';
+import '../domain/i_auth_repository.dart';
 import 'user_repository.dart';
 
 part 'auth_repository.g.dart';
 
 @riverpod
 // ignore: deprecated_member_use_from_same_package
-AuthRepository authRepository(AuthRepositoryRef ref) => AuthRepository();
+AuthRepository authRepository(AuthRepositoryRef ref) =>
+    AuthRepository(ref.read(userRepositoryProvider));
 
-class AuthRepository {
+class AuthRepository implements IAuthRepository {
+  AuthRepository(this._userRepository);
+
+  final UserRepository _userRepository;
   final _auth = FirebaseAuth.instance;
+  final _firestore = FirebaseFirestore.instance;
 
   User? get currentUser => _auth.currentUser;
 
   Stream<User?> authStateChanges() => _auth.authStateChanges();
+
+  Future<void> _writeLog(String uid, String event, {String? email}) async {
+    await _firestore
+        .collection(AppConstants.usersCollection)
+        .doc(uid)
+        .collection(AppConstants.authLogCollection)
+        .add({
+      'event': event,
+      if (email != null) 'email': email,
+      'timestamp': FieldValue.serverTimestamp(),
+    });
+  }
 
   Future<UserCredential> signIn({
     required String email,
@@ -24,11 +43,23 @@ class AuthRepository {
   }) async {
     final credential = await _auth.signInWithEmailAndPassword(
         email: email, password: password);
-    await UserRepository().createProfile(
+    await _userRepository.createProfile(
       uid: credential.user!.uid,
       email: email,
     );
+    await _writeLog(credential.user!.uid, 'login_email', email: email);
     return credential;
+  }
+
+  Future<void> logFailedAttempt(String email) async {
+    // Zapis bez UID — email może nie istnieć w bazie
+    await _firestore
+        .collection(AppConstants.authLogCollection)
+        .add({
+      'event': 'login_failed',
+      'email': email,
+      'timestamp': FieldValue.serverTimestamp(),
+    });
   }
 
   Future<UserCredential> register({
@@ -37,10 +68,11 @@ class AuthRepository {
   }) async {
     final credential = await _auth.createUserWithEmailAndPassword(
         email: email, password: password);
-    await UserRepository().createProfile(
+    await _userRepository.createProfile(
       uid: credential.user!.uid,
       email: email,
     );
+    await _writeLog(credential.user!.uid, 'register', email: email);
     return credential;
   }
 
@@ -56,10 +88,12 @@ class AuthRepository {
     );
 
     final userCredential = await _auth.signInWithCredential(credential);
-    await UserRepository().createProfile(
+    await _userRepository.createProfile(
       uid: userCredential.user!.uid,
       email: userCredential.user!.email ?? '',
     );
+    await _writeLog(userCredential.user!.uid, 'login_google',
+        email: userCredential.user!.email);
     return userCredential;
   }
 
@@ -67,6 +101,8 @@ class AuthRepository {
       _auth.sendPasswordResetEmail(email: email);
 
   Future<void> signOut() async {
+    final uid = _auth.currentUser?.uid;
+    if (uid != null) await _writeLog(uid, 'logout');
     await _auth.signOut();
     // Wyczyść lokalny cache Firestore — zapobiega dostępowi do danych
     // poprzedniego użytkownika na urządzeniu współdzielonym.

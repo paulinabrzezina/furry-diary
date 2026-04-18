@@ -56,7 +56,6 @@ class _ChipScannerScreenState extends State<ChipScannerScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final isPl = l10n.localeName == 'pl';
 
     return Scaffold(
       appBar: GradientAppBar(title: Text(l10n.chipScannerTitle)),
@@ -72,9 +71,7 @@ class _ChipScannerScreenState extends State<ChipScannerScreen> {
                       size: 64, color: Colors.grey),
                   const SizedBox(height: 16),
                   Text(
-                    isPl
-                        ? 'Brak dostępu do kamery.\nZezwól na dostęp do kamery w ustawieniach systemowych.'
-                        : 'Camera permission denied.\nAllow camera access in system settings.',
+                    l10n.chipScannerPermissionDenied,
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.bodyMedium,
                   ),
@@ -86,7 +83,7 @@ class _ChipScannerScreenState extends State<ChipScannerScreen> {
                       children: [
                         const Icon(Icons.settings_outlined),
                         const SizedBox(width: 8),
-                        Text(isPl ? 'Otwórz ustawienia' : 'Open settings'),
+                        Text(l10n.chipScannerOpenSettings),
                       ],
                     ),
                   ),

@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../events/domain/event_type.dart';
+import '../domain/i_product_repository.dart';
 import '../domain/product_entry.dart';
 
 part 'product_repository.g.dart';
@@ -21,7 +22,7 @@ final productsByTypeProvider =
       ref.watch(productRepositoryProvider).watchByType(type),
 );
 
-class ProductRepository {
+class ProductRepository implements IProductRepository {
   final _firestore = FirebaseFirestore.instance;
   final _uuid = const Uuid();
 

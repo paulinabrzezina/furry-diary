@@ -4,6 +4,8 @@ import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../providers/user_provider.dart';
+import '../utils/date_utils.dart';
 import '../../features/events/data/event_repository.dart';
 import '../../features/pets/data/pet_repository.dart';
 import '../../features/admin/presentation/admin_screen.dart';
@@ -78,9 +80,10 @@ Page<T> _slidePage<T>(LocalKey key, Widget child) => CustomTransitionPage<T>(
 class _RouterNotifier extends ChangeNotifier {
   _RouterNotifier(Ref ref) {
     ref.listen(_authStateProvider, (_, __) => notifyListeners());
-    ref.listen(_splashTimerProvider, (_, __) => notifyListeners());
-    ref.listen(petsStreamProvider, (_, __) => notifyListeners());
-    ref.listen(upcomingEventsProvider, (_, __) => notifyListeners());
+    ref.listen(_splashDoneProvider, (prev, next) {
+      if (prev != next) notifyListeners();
+    });
+    ref.listen(currentUserProfileProvider, (_, __) => notifyListeners());
   }
 }
 
@@ -90,24 +93,13 @@ GoRouter appRouter(AppRouterRef ref) {
   final notifier = _RouterNotifier(ref);
   ref.onDispose(notifier.dispose);
 
-  bool splashDone() {
-    final authState = ref.read(_authStateProvider);
-    final timerState = ref.read(_splashTimerProvider);
-    final isLoggedIn = authState.valueOrNull != null;
-    final pets = ref.read(petsStreamProvider);
-    final events = ref.read(upcomingEventsProvider);
-    final petsReady = !isLoggedIn || pets.hasValue || pets.hasError;
-    final eventsReady = !isLoggedIn || events.hasValue || events.hasError;
-    return !authState.isLoading && timerState.hasValue && petsReady && eventsReady;
-  }
-
   return GoRouter(
     initialLocation: AppRoutes.splash,
     refreshListenable: notifier,
     redirect: (context, state) {
       final isSplash = state.matchedLocation == AppRoutes.splash;
 
-      if (!splashDone()) return isSplash ? null : AppRoutes.splash;
+      if (!ref.read(_splashDoneProvider)) return isSplash ? null : AppRoutes.splash;
 
       final authState = ref.read(_authStateProvider);
       final isLoggedIn = authState.valueOrNull != null;
@@ -117,6 +109,14 @@ GoRouter appRouter(AppRouterRef ref) {
       if (isSplash) return isLoggedIn ? AppRoutes.home : AppRoutes.login;
       if (!isLoggedIn && !isAuthRoute) return AppRoutes.login;
       if (isLoggedIn && isAuthRoute) return AppRoutes.home;
+
+      // Trasy admina — dostępne tylko dla użytkowników z rolą admin
+      final isAdminRoute = state.matchedLocation.startsWith(AppRoutes.admin);
+      if (isAdminRoute) {
+        final profile = ref.read(currentUserProfileProvider).valueOrNull;
+        if (profile == null || !profile.isAdmin) return AppRoutes.home;
+      }
+
       return null;
     },
     routes: [
@@ -201,9 +201,7 @@ GoRouter appRouter(AppRouterRef ref) {
           state.pageKey,
           EventFormScreen(
             preselectedPetId: state.uri.queryParameters['petId'],
-            preselectedDate: state.uri.queryParameters['date'] != null
-                ? DateTime.tryParse(state.uri.queryParameters['date']!)
-                : null,
+            preselectedDate: AppDateUtils.parseUrlDate(state.uri.queryParameters['date']),
           ),
         ),
       ),
@@ -237,3 +235,16 @@ final _authStateProvider = StreamProvider<User?>(
 final _splashTimerProvider = FutureProvider<void>(
   (ref) => Future.delayed(const Duration(seconds: 5)),
 );
+
+// Gotowość splash screena — bool zmienia się tylko raz (false→true),
+// więc router nie reaguje na kolejne aktualizacje zwierząt/wydarzeń.
+final _splashDoneProvider = Provider<bool>((ref) {
+  final authState = ref.watch(_authStateProvider);
+  final timerState = ref.watch(_splashTimerProvider);
+  final isLoggedIn = authState.valueOrNull != null;
+  final pets = ref.watch(petsStreamProvider);
+  final events = ref.watch(upcomingEventsProvider);
+  final petsReady = !isLoggedIn || pets.hasValue || pets.hasError;
+  final eventsReady = !isLoggedIn || events.hasValue || events.hasError;
+  return !authState.isLoading && timerState.hasValue && petsReady && eventsReady;
+});

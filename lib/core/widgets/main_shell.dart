@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../features/events/presentation/calendar_screen.dart';
+import '../../features/events/data/calendar_providers.dart';
 import '../../features/pets/data/pet_repository.dart';
 import '../../l10n/app_localizations.dart';
 import '../../shared/widgets/paw_svg_icon.dart';
@@ -22,7 +22,6 @@ class _MainShellState extends ConsumerState<MainShell> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final isPl = l10n.localeName == 'pl';
 
     // Nasłuch na powiadomienia o udostępnionych zwierzakach
     ref.listen<AsyncValue<List<Map<String, dynamic>>>>(
@@ -36,12 +35,10 @@ class _MainShellState extends ConsumerState<MainShell> {
 
             // Powiadomienie systemowe
             final notifId = docId.hashCode & 0x7FFFFFFF;
-            NotificationService.instance.showNow(
+            ref.read(notificationServiceProvider).showNow(
               id: notifId,
-              title: isPl ? 'Nowy zwierzak!' : 'New pet!',
-              body: isPl
-                  ? '$fromEmail udostępnił(a) Ci zwierzaka: $petName'
-                  : '$fromEmail shared a pet with you: $petName',
+              title: l10n.notificationNewPetTitle,
+              body: l10n.notificationNewPetBody(fromEmail, petName),
             );
 
             // Oznacz jako przeczytane

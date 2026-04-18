@@ -46,6 +46,12 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // Konfiguracja aplikacji (polityka prywatności, min. wersja) — wszyscy czytają, tylko admin pisze
+    match /config/{docId} {
+      allow read: if request.auth != null;
+      allow write: if isAdmin();
+    }
+
     // Blokuj wszystko inne
     match /{document=**} {
       allow read, write: if false;

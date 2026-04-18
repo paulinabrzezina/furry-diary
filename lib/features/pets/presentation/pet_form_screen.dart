@@ -1,6 +1,4 @@
 import 'dart:io';
-import 'dart:ui';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -8,9 +6,11 @@ import 'package:image_cropper/image_cropper.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../../core/router/app_router.dart';
+import '../../../core/utils/input_sanitizer.dart';
 import '../../../core/services/storage_service.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../auth/data/auth_repository.dart';
+import '../data/pet_providers.dart';
 import '../data/pet_repository.dart';
 import '../domain/pet_model.dart';
 import '../domain/pet_sex.dart';
@@ -19,12 +19,6 @@ import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../../shared/widgets/gradient_app_bar.dart';
 import '../../../shared/widgets/gradient_button.dart';
-
-final _petForEditProvider =
-    StreamProvider.autoDispose.family<Pet?, String?>((ref, petId) {
-  if (petId == null) return Stream.value(null);
-  return ref.watch(petRepositoryProvider).watchPet(petId);
-});
 
 class PetFormScreen extends ConsumerStatefulWidget {
   const PetFormScreen({super.key, this.petId});
@@ -80,7 +74,7 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
   }
 
   Future<void> _pickPhoto() async {
-    final isPl = AppLocalizations.of(context).localeName == 'pl';
+    final l10n = AppLocalizations.of(context);
 
     final source = await showModalBottomSheet<ImageSource>(
       context: context,
@@ -90,12 +84,12 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
           children: [
             ListTile(
               leading: const Icon(Icons.camera_alt_outlined),
-              title: Text(isPl ? 'Aparat' : 'Camera'),
+              title: Text(l10n.photoPickerCamera),
               onTap: () => Navigator.pop(ctx, ImageSource.camera),
             ),
             ListTile(
               leading: const Icon(Icons.photo_library_outlined),
-              title: Text(isPl ? 'Galeria' : 'Gallery'),
+              title: Text(l10n.photoPickerGallery),
               onTap: () => Navigator.pop(ctx, ImageSource.gallery),
             ),
           ],
@@ -115,26 +109,16 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
       aspectRatio: const CropAspectRatio(ratioX: 1, ratioY: 1),
       uiSettings: [
         AndroidUiSettings(
-          toolbarTitle: isPl ? 'Kadruj zdjęcie' : 'Crop photo',
+          toolbarTitle: l10n.photoPickerCrop,
           toolbarColor: Theme.of(context).colorScheme.primary,
           toolbarWidgetColor: Colors.white,
           lockAspectRatio: true,
           hideBottomControls: false,
         ),
-        IOSUiSettings(
-          title: isPl ? 'Kadruj zdjęcie' : 'Crop photo',
-          aspectRatioLockEnabled: true,
-          resetAspectRatioEnabled: false,
-        ),
       ],
     );
     if (cropped != null) setState(() => _newPhotoFile = File(cropped.path));
   }
-
-  String? _nullIfEmpty(String value) =>
-      value.trim().isEmpty ? null : value.trim();
-
-
 
   Future<void> _submit(AppLocalizations l10n) async {
     if (!_formKey.currentState!.validate()) {
@@ -153,43 +137,48 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
 
       String? photoUrl = _existingPhotoUrl;
       if (_newPhotoFile != null) {
-        photoUrl = await StorageService.instance.uploadPetPhoto(
+        photoUrl = await ref.read(storageServiceProvider).uploadPetPhoto(
           userId: userId!,
           imageFile: _newPhotoFile!,
         );
       }
 
+      final name = InputSanitizer.sanitizeRequired(_nameCtrl.text, maxLength: 50);
+      final breed = InputSanitizer.sanitize(_breedCtrl.text, maxLength: 50);
+      final color = InputSanitizer.sanitize(_colorCtrl.text, maxLength: 50);
+      final coatType = InputSanitizer.sanitize(_coatTypeCtrl.text, maxLength: 50);
+      final marks = InputSanitizer.sanitize(_marksCtrl.text, maxLength: 500);
+      final chipNumber = InputSanitizer.sanitize(_chipCtrl.text, maxLength: 15);
+
       if (_isEditing) {
-        final current = await ref
-            .read(petRepositoryProvider)
-            .watchPet(widget.petId!)
-            .first;
+        final current =
+            ref.read(petForEditProvider(widget.petId)).valueOrNull;
         if (current != null) {
           await repo.updatePet(current.copyWith(
-            name: _nameCtrl.text.trim(),
+            name: name,
             species: _species,
             photoUrl: photoUrl,
             birthDate: _birthDate,
             sex: _sex,
-            breed: _nullIfEmpty(_breedCtrl.text),
-            color: _nullIfEmpty(_colorCtrl.text),
-            coatType: _nullIfEmpty(_coatTypeCtrl.text),
-            distinguishingMarks: _nullIfEmpty(_marksCtrl.text),
-            chipNumber: _nullIfEmpty(_chipCtrl.text),
+            breed: breed,
+            color: color,
+            coatType: coatType,
+            distinguishingMarks: marks,
+            chipNumber: chipNumber,
           ));
         }
       } else {
         await repo.addPet(
-          name: _nameCtrl.text.trim(),
+          name: name,
           species: _species,
           photoUrl: photoUrl,
           birthDate: _birthDate,
           sex: _sex,
-          breed: _nullIfEmpty(_breedCtrl.text),
-          color: _nullIfEmpty(_colorCtrl.text),
-          coatType: _nullIfEmpty(_coatTypeCtrl.text),
-          distinguishingMarks: _nullIfEmpty(_marksCtrl.text),
-          chipNumber: _nullIfEmpty(_chipCtrl.text),
+          breed: breed,
+          color: color,
+          coatType: coatType,
+          distinguishingMarks: marks,
+          chipNumber: chipNumber,
         );
       }
 
@@ -204,7 +193,7 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
     final l10n = AppLocalizations.of(context);
 
     if (_isEditing) {
-      ref.listen(_petForEditProvider(widget.petId), (_, next) {
+      ref.listen(petForEditProvider(widget.petId), (_, next) {
         next.whenData((pet) {
           if (pet != null && !_populated) {
             setState(() {
@@ -356,6 +345,7 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
                     decoration: InputDecoration(
                         labelText: l10n.petFieldChipNumber),
                     keyboardType: TextInputType.number,
+                    maxLength: 15,
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -440,68 +430,26 @@ class _SpeciesPicker extends StatelessWidget {
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 150),
             decoration: BoxDecoration(
-              color: isSelected
-                  ? colorScheme.primaryContainer
-                  : Colors.white,
+              gradient: isSelected ? species.gradient : null,
+              color: isSelected ? null : Colors.white,
               borderRadius: BorderRadius.circular(16),
               border: Border.all(
-                color: isSelected
-                    ? colorScheme.primary
-                    : Colors.transparent,
+                color: Colors.transparent,
                 width: 2,
               ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.08),
-                  blurRadius: 8,
-                  offset: const Offset(0, 2),
-                ),
-              ],
             ),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 species.svgAsset != null
-                    ? Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          ImageFiltered(
-                            imageFilter: ImageFilter.blur(sigmaX: 3, sigmaY: 3),
-                            child: SvgPicture.asset(
-                              species.svgAsset!,
-                              width: 64,
-                              height: 64,
-                              colorFilter: ColorFilter.mode(
-                                Colors.white.withValues(alpha: 0.35),
-                                BlendMode.srcIn,
-                              ),
-                            ),
-                          ),
-                          isSelected
-                              ? ShaderMask(
-                                  blendMode: BlendMode.srcIn,
-                                  shaderCallback: (bounds) =>
-                                      const LinearGradient(
-                                    begin: Alignment.topLeft,
-                                    end: Alignment.bottomRight,
-                                    colors: [Color(0xFF9B4DC8), Color(0xFF3D0F7A)],
-                                  ).createShader(bounds),
-                                  child: SvgPicture.asset(
-                                    species.svgAsset!,
-                                    width: 56,
-                                    height: 56,
-                                  ),
-                                )
-                              : SvgPicture.asset(
-                                  species.svgAsset!,
-                                  width: 56,
-                                  height: 56,
-                                  colorFilter: const ColorFilter.mode(
-                                    Color(0xFFB39DDB),
-                                    BlendMode.srcIn,
-                                  ),
-                                ),
-                        ],
+                    ? SvgPicture.asset(
+                        species.svgAsset!,
+                        width: 56,
+                        height: 56,
+                        colorFilter: ColorFilter.mode(
+                          isSelected ? Colors.white : const Color(0xFFB39DDB),
+                          BlendMode.srcIn,
+                        ),
                       )
                     : Text(
                         species.emoji,
@@ -515,9 +463,7 @@ class _SpeciesPicker extends StatelessWidget {
                     fontWeight: isSelected
                         ? FontWeight.w600
                         : FontWeight.normal,
-                    color: isSelected
-                        ? colorScheme.onPrimaryContainer
-                        : colorScheme.onSurface,
+                    color: isSelected ? Colors.white : colorScheme.onSurface,
                   ),
                 ),
               ],

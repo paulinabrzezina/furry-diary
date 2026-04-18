@@ -14,6 +14,11 @@ abstract final class AppConstants {
 
   // Udostępnianie / powiadomienia in-app
   static const String notificationsCollection = 'notifications';
+  static const String authLogCollection = 'authLog';
+
+  // Konfiguracja aplikacji
+  static const String configCollection = 'config';
+  static const String configAppDoc = 'app';
 
   // Powiadomienia
   static const String notificationChannelId = 'furry_diary_channel';

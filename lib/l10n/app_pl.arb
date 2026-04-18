@@ -3,6 +3,8 @@
 
   "appName": "FurryDiary",
 
+  "commonAll": "Wszystkie",
+  "commonNone": "Brak",
   "commonSave": "Zapisz",
   "commonCancel": "Anuluj",
   "commonDelete": "Usuń",
@@ -42,10 +44,24 @@
   "authErrorPasswordMismatch": "Hasła nie są identyczne.",
   "authErrorUserNotFound": "Nie znaleziono konta dla tego adresu e-mail.",
   "authErrorWrongPassword": "Nieprawidłowe hasło.",
+  "authErrorInvalidCredentials": "Nieprawidłowy adres e-mail lub hasło.",
   "authErrorEmailInUse": "Ten adres e-mail jest już zajęty.",
   "authErrorGeneric": "Błąd uwierzytelniania. Spróbuj ponownie.",
   "authOrSeparator": "lub",
   "authContinueWithGoogle": "Kontynuuj z Google",
+  "authTooManyAttemptsBlocked": "Dostęp tymczasowo zablokowany przez serwer. Spróbuj ponownie za kilka minut.",
+  "authTooManyAttemptsSecs": "Zbyt wiele prób. Spróbuj ponownie za {secs}s.",
+  "@authTooManyAttemptsSecs": {
+    "placeholders": {
+      "secs": { "type": "int" }
+    }
+  },
+  "authTooManyAttemptsMins": "Zbyt wiele prób. Spróbuj ponownie za {mins} min.",
+  "@authTooManyAttemptsMins": {
+    "placeholders": {
+      "mins": { "type": "int" }
+    }
+  },
 
   "petsListTitle": "Moje zwierzęta",
   "petsListEmpty": "Nie dodano jeszcze żadnych zwierząt.",
@@ -69,7 +85,6 @@
   "petSpeciesDog": "Pies",
   "petSpeciesRabbit": "Królik",
   "petSpeciesHamster": "Chomik",
-  "petSpeciesOther": "Inne",
   "petScanChip": "Skanuj kod QR",
   "petChangePhoto": "Zmień zdjęcie",
   "petAddPhoto": "Dodaj zdjęcie",
@@ -87,6 +102,15 @@
       "petName": { "type": "String" }
     }
   },
+  "petCopied": "Skopiowano",
+  "petSharedSuccess": "Zwierzę zostało udostępnione.",
+  "petShareTitle": "Udostępnij zwierzaka",
+  "petShareEmailRequired": "Podaj adres e-mail",
+  "petShareButton": "Udostępnij",
+  "photoPickerCamera": "Aparat",
+  "photoPickerGallery": "Galeria",
+  "photoPickerCrop": "Kadruj zdjęcie",
+
   "petAge": "Wiek",
   "petAgeYears": "{years, plural, =1{1 rok} few{{years} lata} other{{years} lat}}",
   "@petAgeYears": {
@@ -101,6 +125,15 @@
     }
   },
   "petAgeAnd": "i",
+
+  "notificationNewPetTitle": "Nowy zwierzak!",
+  "notificationNewPetBody": "{fromEmail} udostępnił(a) Ci zwierzaka: {petName}",
+  "@notificationNewPetBody": {
+    "placeholders": {
+      "fromEmail": { "type": "String" },
+      "petName": { "type": "String" }
+    }
+  },
 
   "eventsCalendarTitle": "Kalendarz",
   "eventsListTitle": "Wydarzenia",
@@ -133,6 +166,35 @@
   "eventTypeDeworming": "Odrobaczanie",
   "eventTypeOther": "Inne",
   "eventIsDone": "Oznacz jako wykonane",
+  "eventMarkUndone": "Oznacz jako niewykonane",
+  "eventDeleteSeries": "Usuń całą serię",
+  "eventDeleteOccurrence": "Usuń to wystąpienie",
+  "eventDeleteFromHere": "Usuń to i kolejne wystąpienia",
+  "eventEditSeries": "Edytuj serię",
+  "eventRecurring": "Wydarzenie cykliczne",
+
+  "calendarSelectDay": "Wybierz dzień aby zobaczyć wydarzenia",
+
+  "chipScannerPermissionDenied": "Brak dostępu do kamery.\nZezwól na dostęp do kamery w ustawieniach systemowych.",
+  "chipScannerOpenSettings": "Otwórz ustawienia",
+
+  "recurrenceRepeat": "Powtarzaj",
+  "recurrenceType": "Typ:",
+  "recurrenceAfterDone": "Po wykonaniu",
+  "recurrenceFixed": "Co ustalony czas",
+  "recurrenceAfterDoneDesc": "Następne wydarzenie zaplanowane od momentu oznaczenia jako wykonane",
+  "recurrenceFixedDesc": "Następne wydarzenie zaplanowane od pierwotnej daty",
+  "recurrenceEvery": "Co ile:",
+  "recurrenceCustom": "Własny",
+  "recurrenceSeriesEnd": "Koniec serii:",
+  "recurrenceSeriesEndDate": "Data końcowa serii",
+  "recurrenceNoEnd": "Bez końca",
+  "recurrenceClearEndDate": "Usuń datę końcową",
+  "recurrenceUnitHours": "godz.",
+  "recurrenceUnitDays": "dni",
+  "recurrenceUnitWeeks": "tydz.",
+  "recurrenceUnitMonths": "mies.",
+  "recurrenceUnitYears": "lat(a)",
 
   "chipScannerTitle": "Skanuj kod QR mikroczipa",
   "chipScannerHint": "Skieruj aparat na kod QR z dokumentu mikroczipa.",
@@ -152,11 +214,41 @@
   "weightUnit": "kg",
   "weightLatest": "Ostatni pomiar",
 
+  "adminTitle": "Panel admina",
+  "adminProductsTitle": "Baza preparatów",
+  "adminProductsSubtitle": "Leki, szczepionki, środki odrobaczające",
+  "adminUsersSection": "UŻYTKOWNICY",
+  "adminRoleAdmin": "Admin",
+  "adminRoleUser": "Użytkownik",
+  "adminProductsEmpty": "Brak preparatów",
+  "adminProductDeleteTitle": "Usuń preparat?",
+  "adminProductAddTitle": "Dodaj preparat — {type}",
+  "@adminProductAddTitle": {
+    "placeholders": {
+      "type": { "type": "String" }
+    }
+  },
+  "adminProductFieldName": "Nazwa preparatu",
+  "adminProductEditTitle": "Edytuj preparat",
+  "adminPrivacyPolicyUrl": "URL polityki prywatności",
+  "adminPrivacyPolicyUrlHint": "https://example.com/privacy",
+  "adminPrivacyPolicyUrlSaved": "URL polityki prywatności zapisany.",
+  "adminPrivacyPolicySection": "KONFIGURACJA APLIKACJI",
+  "adminMinVersionCode": "Minimalny versionCode",
+  "adminMinVersionCodeHint": "np. 2",
+  "adminMinVersionCodeSaved": "Minimalny versionCode zapisany.",
+  "adminMinVersionCodeInvalid": "Podaj prawidłowy numer wersji.",
+  "updateRequiredTitle": "Wymagana aktualizacja",
+  "updateRequiredMessage": "Ta wersja aplikacji nie jest już obsługiwana. Zaktualizuj ją, aby kontynuować.",
+  "updateRequiredButton": "Zaktualizuj",
+  "adminPrivacyPolicyUrlInvalid": "Podaj poprawny URL (zaczynający się od https://).",
+
   "settingsTitle": "Ustawienia",
   "settingsLanguage": "Język",
   "settingsNotifications": "Powiadomienia",
   "settingsNotificationsEnabled": "Włącz powiadomienia",
   "settingsAccount": "Konto",
+  "settingsPrivacyPolicy": "Polityka prywatności",
   "settingsAppVersion": "Wersja aplikacji",
   "formValidationRequired": "Wypełnij wszystkie wymagane pola",
   "formFieldRequired": "To pole jest wymagane"

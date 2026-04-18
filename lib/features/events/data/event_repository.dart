@@ -5,17 +5,19 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/constants/app_constants.dart';
+import '../../../core/providers/auth_provider.dart';
 import '../../../core/services/notification_service.dart';
-import '../../pets/data/pet_repository.dart' show authUserProvider;
 import '../domain/event_model.dart';
 import '../domain/event_type.dart';
+import '../domain/i_event_repository.dart';
 import '../domain/recurrence_config.dart' show RecurrenceConfig, RecurrenceType;
 
 part 'event_repository.g.dart';
 
 @riverpod
 // ignore: deprecated_member_use_from_same_package
-EventRepository eventRepository(EventRepositoryRef ref) => EventRepository();
+EventRepository eventRepository(EventRepositoryRef ref) =>
+    EventRepository(notificationService: ref.watch(notificationServiceProvider));
 
 /// Wspólny provider szablonów — jeden listener Firestore dla całej aplikacji.
 /// keepAlive() gwarantuje, że nie zostanie usunięty przy zmianie ekranu.
@@ -26,6 +28,19 @@ final eventTemplatesProvider = StreamProvider.autoDispose<List<PetEvent>>(
   },
 );
 
+/// Wirtualne nadchodzące wydarzenia — zakeszowane osobno.
+/// Przeliczane tylko gdy zmienią się szablony, nie przy każdej emisji streamu.
+final _virtualUpcomingEventsProvider = Provider<List<PetEvent>>((ref) {
+  final now = DateTime.now();
+  final horizon = now.add(const Duration(days: 30));
+  final templates = ref.watch(eventTemplatesProvider).valueOrNull ?? [];
+  return generateVirtualEvents(
+    templates: templates,
+    from: now,
+    to: horizon,
+  ).where((e) => !e.isDone).toList();
+});
+
 /// Globalny stream nadchodzących wydarzeń.
 /// Reaguje na zmiany auth — resetuje się przy zmianie użytkownika.
 final upcomingEventsProvider = StreamProvider<List<PetEvent>>((ref) {
@@ -33,16 +48,9 @@ final upcomingEventsProvider = StreamProvider<List<PetEvent>>((ref) {
   final user = authState.valueOrNull;
   if (user == null) return const Stream.empty();
 
-  final now = DateTime.now();
-  final horizon = now.add(const Duration(days: 30));
-  final templates = ref.watch(eventTemplatesProvider).valueOrNull ?? [];
+  final virtual = ref.watch(_virtualUpcomingEventsProvider);
 
   return ref.read(eventRepositoryProvider).watchUpcomingEvents().map((regular) {
-    final virtual = generateVirtualEvents(
-      templates: templates,
-      from: now,
-      to: horizon,
-    ).where((e) => !e.isDone).toList();
     final all = [...regular, ...virtual];
     all.sort((a, b) => a.dateTime.compareTo(b.dateTime));
     return all.take(50).toList();
@@ -80,7 +88,10 @@ List<PetEvent> generateVirtualEvents({
   return virtual;
 }
 
-class EventRepository {
+class EventRepository implements IEventRepository {
+  EventRepository({required this.notificationService});
+
+  final NotificationService notificationService;
   final _firestore = FirebaseFirestore.instance;
   final _auth = FirebaseAuth.instance;
   final _uuid = const Uuid();
@@ -235,7 +246,7 @@ class EventRepository {
 
   Future<void> updateEvent(PetEvent event) async {
     if (event.notificationId != null) {
-      await NotificationService.instance
+      await notificationService
           .cancelNotification(event.notificationId!);
     }
 
@@ -330,7 +341,7 @@ class EventRepository {
       return;
     }
     if (event.notificationId != null) {
-      await NotificationService.instance
+      await notificationService
           .cancelNotification(event.notificationId!);
     }
     await _collection.doc(event.id).delete();
@@ -343,11 +354,12 @@ class EventRepository {
     required int? reminderMinutes,
   }) async {
     if (reminderMinutes == null) return null;
-    final hex = id.replaceAll('-', '').substring(0, 8);
-    final notificationId = int.parse(hex, radix: 16) & 0x7FFFFFFF;
+    // hashCode całego UUID — deterministyczny, używa wszystkich 128 bitów.
+    // & 0x7FFFFFFF zapewnia dodatni int wymagany przez Android.
+    final notificationId = id.hashCode & 0x7FFFFFFF;
     final reminderAt = dateTime.subtract(Duration(minutes: reminderMinutes));
     if (reminderAt.isAfter(DateTime.now())) {
-      await NotificationService.instance.scheduleEventReminder(
+      await notificationService.scheduleEventReminder(
         id: notificationId,
         title: title,
         body: title,

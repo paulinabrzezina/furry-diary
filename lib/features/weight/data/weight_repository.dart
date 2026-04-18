@@ -4,6 +4,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/constants/app_constants.dart';
+import '../domain/i_weight_repository.dart';
 import '../domain/weight_entry.dart';
 
 part 'weight_repository.g.dart';
@@ -13,7 +14,7 @@ part 'weight_repository.g.dart';
 WeightRepository weightRepository(WeightRepositoryRef ref) =>
     WeightRepository();
 
-class WeightRepository {
+class WeightRepository implements IWeightRepository {
   final _firestore = FirebaseFirestore.instance;
   final _auth = FirebaseAuth.instance;
   final _uuid = const Uuid();

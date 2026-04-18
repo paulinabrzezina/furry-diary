@@ -2,14 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../l10n/app_localizations.dart';
+import '../../../shared/widgets/dialog_actions.dart';
 import '../../../shared/widgets/gradient_app_bar.dart';
+import '../../../core/providers/user_provider.dart';
 import '../../events/domain/event_type.dart';
-import '../../products/data/product_repository.dart';
 import '../../products/domain/product_entry.dart';
-
-final _allProductsProvider = StreamProvider<List<ProductEntry>>(
-  (ref) => ref.watch(productRepositoryProvider).watchAll(),
-);
+import '../data/admin_providers.dart';
+import '../data/admin_repository.dart';
+import '../domain/i_admin_repository.dart';
 
 class ProductsAdminScreen extends ConsumerStatefulWidget {
   const ProductsAdminScreen({super.key});
@@ -43,11 +43,19 @@ class _ProductsAdminScreenState extends ConsumerState<ProductsAdminScreen>
 
   @override
   Widget build(BuildContext context) {
+    final profile = ref.watch(currentUserProfileProvider).valueOrNull;
+    if (profile == null || !profile.isAdmin) {
+      return Scaffold(
+        appBar: GradientAppBar(),
+        body: const Center(child: Icon(Icons.lock_outline, size: 48)),
+      );
+    }
+
     final l10n = AppLocalizations.of(context);
 
     return Scaffold(
       appBar: GradientAppBar(
-        title: const Text('Baza preparatów'),
+        title: Text(l10n.adminProductsTitle),
         bottom: TabBar(
           controller: _tabs,
           tabs: _types.map((t) => Tab(text: t.label(l10n))).toList(),
@@ -60,7 +68,7 @@ class _ProductsAdminScreenState extends ConsumerState<ProductsAdminScreen>
       floatingActionButton: FloatingActionButton(
         onPressed: () {
           final type = _types[_tabs.index];
-          final repo = ref.read(productRepositoryProvider);
+          final repo = ref.read(adminRepositoryProvider);
           showDialog<void>(
             context: context,
             builder: (_) => _AddProductDialog(type: type, repo: repo),
@@ -80,14 +88,15 @@ class _ProductList extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final all = ref.watch(_allProductsProvider).valueOrNull ?? [];
+    final l10n = AppLocalizations.of(context);
+    final all = ref.watch(allProductsProvider).valueOrNull ?? [];
     final items = all.where((p) => p.type == type).toList();
-    final repo = ref.read(productRepositoryProvider);
+    final repo = ref.read(adminRepositoryProvider);
 
     if (items.isEmpty) {
       return Center(
         child: Text(
-          'Brak preparatów',
+          l10n.adminProductsEmpty,
           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                 color: Theme.of(context).colorScheme.outline,
               ),
@@ -128,16 +137,14 @@ class _ProductList extends ConsumerWidget {
                 onPressed: () => showDialog<bool>(
                   context: context,
                   builder: (ctx) => AlertDialog(
-                    title: const Text('Usuń preparat?'),
+                    title: Text(l10n.adminProductDeleteTitle),
                     content: Text('„${product.name}"'),
                     actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(ctx, false),
-                        child: const Text('Anuluj'),
-                      ),
-                      FilledButton(
-                        onPressed: () => Navigator.pop(ctx, true),
-                        child: const Text('Usuń'),
+                      DialogActions(
+                        cancelLabel: l10n.commonCancel,
+                        actionLabel: l10n.commonDelete,
+                        onCancel: () => Navigator.pop(ctx, false),
+                        onAction: () => Navigator.pop(ctx, true),
                       ),
                     ],
                   ),
@@ -158,7 +165,7 @@ class _ProductList extends ConsumerWidget {
 class _AddProductDialog extends StatefulWidget {
   const _AddProductDialog({required this.type, required this.repo});
   final EventType type;
-  final ProductRepository repo;
+  final IAdminRepository repo;
 
   @override
   State<_AddProductDialog> createState() => _AddProductDialogState();
@@ -183,7 +190,7 @@ class _AddProductDialogState extends State<_AddProductDialog> {
     final l10n = AppLocalizations.of(context);
 
     return AlertDialog(
-      title: Text('Dodaj preparat — ${widget.type.label(l10n)}'),
+      title: Text(l10n.adminProductAddTitle(widget.type.label(l10n))),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -191,14 +198,14 @@ class _AddProductDialogState extends State<_AddProductDialog> {
             TextField(
               controller: _nameCtrl,
               autofocus: true,
-              decoration: const InputDecoration(labelText: 'Nazwa preparatu'),
+              decoration: InputDecoration(labelText: l10n.adminProductFieldName),
               textCapitalization: TextCapitalization.sentences,
             ),
             if (_hasDisease) ...[
               const SizedBox(height: 12),
               TextField(
                 controller: _diseaseCtrl,
-                decoration: const InputDecoration(labelText: 'Choroba'),
+                decoration: InputDecoration(labelText: l10n.eventFieldDisease),
                 textCapitalization: TextCapitalization.sentences,
               ),
             ],
@@ -206,12 +213,12 @@ class _AddProductDialogState extends State<_AddProductDialog> {
         ),
       ),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(l10n.commonCancel),
-        ),
-        FilledButton(
-          onPressed: _loading ? null : () async {
+        DialogActions(
+          cancelLabel: l10n.commonCancel,
+          actionLabel: l10n.commonSave,
+          loading: _loading,
+          onCancel: () => Navigator.pop(context),
+          onAction: () async {
             final name = _nameCtrl.text.trim();
             if (name.isEmpty) return;
             setState(() => _loading = true);
@@ -222,11 +229,6 @@ class _AddProductDialogState extends State<_AddProductDialog> {
             );
             if (mounted) Navigator.pop(context);
           },
-          child: _loading
-              ? const SizedBox(
-                  width: 18, height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2))
-              : Text(l10n.commonSave),
         ),
       ],
     );
@@ -238,7 +240,7 @@ class _AddProductDialogState extends State<_AddProductDialog> {
 class _EditProductDialog extends StatefulWidget {
   const _EditProductDialog({required this.product, required this.repo});
   final ProductEntry product;
-  final ProductRepository repo;
+  final IAdminRepository repo;
 
   @override
   State<_EditProductDialog> createState() => _EditProductDialogState();
@@ -267,8 +269,9 @@ class _EditProductDialogState extends State<_EditProductDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     return AlertDialog(
-      title: const Text('Edytuj preparat'),
+      title: Text(l10n.adminProductEditTitle),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -276,14 +279,14 @@ class _EditProductDialogState extends State<_EditProductDialog> {
             TextField(
               controller: _nameCtrl,
               autofocus: true,
-              decoration: const InputDecoration(labelText: 'Nazwa preparatu'),
+              decoration: InputDecoration(labelText: l10n.adminProductFieldName),
               textCapitalization: TextCapitalization.sentences,
             ),
             if (_hasDisease) ...[
               const SizedBox(height: 12),
               TextField(
                 controller: _diseaseCtrl,
-                decoration: const InputDecoration(labelText: 'Choroba'),
+                decoration: InputDecoration(labelText: l10n.eventFieldDisease),
                 textCapitalization: TextCapitalization.sentences,
               ),
             ],
@@ -291,12 +294,12 @@ class _EditProductDialogState extends State<_EditProductDialog> {
         ),
       ),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Anuluj'),
-        ),
-        FilledButton(
-          onPressed: _loading ? null : () async {
+        DialogActions(
+          cancelLabel: l10n.commonCancel,
+          actionLabel: l10n.commonSave,
+          loading: _loading,
+          onCancel: () => Navigator.pop(context),
+          onAction: () async {
             final name = _nameCtrl.text.trim();
             if (name.isEmpty) return;
             setState(() => _loading = true);
@@ -308,11 +311,6 @@ class _EditProductDialogState extends State<_EditProductDialog> {
             ));
             if (mounted) Navigator.pop(context);
           },
-          child: _loading
-              ? const SizedBox(
-                  width: 18, height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2))
-              : const Text('Zapisz'),
         ),
       ],
     );

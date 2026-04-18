@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../core/constants/app_constants.dart';
+import '../domain/i_user_repository.dart';
 import '../domain/user_model.dart';
 import '../domain/user_role.dart';
 
@@ -13,14 +14,7 @@ part 'user_repository.g.dart';
 // ignore: deprecated_member_use_from_same_package
 UserRepository userRepository(UserRepositoryRef ref) => UserRepository();
 
-/// Profil bieżącego zalogowanego użytkownika.
-final currentUserProfileProvider = StreamProvider<AppUser?>((ref) {
-  final uid = FirebaseAuth.instance.currentUser?.uid;
-  if (uid == null) return Stream.value(null);
-  return ref.watch(userRepositoryProvider).watchUser(uid);
-});
-
-class UserRepository {
+class UserRepository implements IUserRepository {
   final _firestore = FirebaseFirestore.instance;
 
   CollectionReference<Map<String, dynamic>> get _col =>
@@ -66,3 +60,4 @@ class UserRepository {
   Future<void> setRole(String uid, UserRole role) =>
       _col.doc(uid).update({'role': role.name});
 }
+

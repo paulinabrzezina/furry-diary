@@ -7,7 +7,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../shared/widgets/dialog_actions.dart';
 import '../../../shared/widgets/gradient_button.dart';
 
 import '../../../core/router/app_router.dart';
@@ -30,6 +32,68 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   String? _errorMessage;
   bool _obscurePassword = true;
 
+  // Ochrona przed brute-force — blokada po kolejnych nieudanych próbach
+  int _failedAttempts = 0;
+  DateTime? _lockedUntil;
+
+  static const _maxAttempts = 5;
+  static const _lockDurations = [30, 120, 300]; // sekundy: 30s, 2min, 5min
+  static const _kPrefAttempts = 'auth_failed_attempts';
+  static const _kPrefLockedUntil = 'auth_locked_until_ms';
+
+  bool get _isLocked =>
+      _lockedUntil != null && DateTime.now().isBefore(_lockedUntil!);
+
+  String _lockMessage(AppLocalizations l10n) {
+    final remaining = _lockedUntil!.difference(DateTime.now());
+    final secs = remaining.inSeconds + 1;
+    if (secs >= 60) {
+      final mins = (secs / 60).ceil();
+      return l10n.authTooManyAttemptsMins(mins);
+    }
+    return l10n.authTooManyAttemptsSecs(secs);
+  }
+
+  Future<void> _loadLockState() async {
+    final prefs = await SharedPreferences.getInstance();
+    final attempts = prefs.getInt(_kPrefAttempts) ?? 0;
+    final lockedUntilMs = prefs.getInt(_kPrefLockedUntil) ?? 0;
+    if (!mounted) return;
+    setState(() {
+      _failedAttempts = attempts;
+      if (lockedUntilMs > 0) {
+        _lockedUntil = DateTime.fromMillisecondsSinceEpoch(lockedUntilMs);
+      }
+    });
+  }
+
+  void _recordFailure() {
+    _failedAttempts++;
+    if (_failedAttempts >= _maxAttempts) {
+      final lockIndex = ((_failedAttempts - _maxAttempts) ~/ _maxAttempts)
+          .clamp(0, _lockDurations.length - 1);
+      final duration = _lockDurations[lockIndex];
+      _lockedUntil = DateTime.now().add(Duration(seconds: duration));
+    }
+    SharedPreferences.getInstance().then((prefs) {
+      prefs.setInt(_kPrefAttempts, _failedAttempts);
+      prefs.setInt(_kPrefLockedUntil,
+          _lockedUntil?.millisecondsSinceEpoch ?? 0);
+    });
+  }
+
+  Future<void> _clearLockState() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_kPrefAttempts);
+    await prefs.remove(_kPrefLockedUntil);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _loadLockState();
+  }
+
   @override
   void dispose() {
     _emailCtrl.dispose();
@@ -40,6 +104,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
     final l10n = AppLocalizations.of(context);
+
+    if (_isLocked) {
+      setState(() => _errorMessage = _lockMessage(l10n));
+      return;
+    }
+
     setState(() {
       _loading = true;
       _errorMessage = null;
@@ -49,19 +119,27 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             email: _emailCtrl.text.trim(),
             password: _passwordCtrl.text,
           );
-      // Router przekieruje automatycznie na podstawie stanu auth
+      _failedAttempts = 0;
+      _lockedUntil = null;
+      _clearLockState().ignore();
     } on FirebaseAuthException catch (e) {
       if (!mounted) return;
+      _recordFailure();
+      ref.read(authRepositoryProvider).logFailedAttempt(_emailCtrl.text.trim()).ignore();
       setState(() {
-        _errorMessage = switch (e.code) {
-          'user-not-found' => l10n.authErrorUserNotFound,
-          'wrong-password' => l10n.authErrorWrongPassword,
-          'invalid-email' => l10n.authErrorInvalidEmail,
-          _ => l10n.authErrorGeneric,
-        };
+        _errorMessage = _isLocked
+            ? _lockMessage(l10n)
+            : switch (e.code) {
+                'user-not-found' ||
+                'wrong-password' ||
+                'invalid-credential' =>
+                  l10n.authErrorInvalidCredentials,
+                'invalid-email' => l10n.authErrorInvalidEmail,
+                'too-many-requests' => l10n.authTooManyAttemptsBlocked,
+                _ => l10n.authErrorGeneric,
+              };
       });
     } catch (_) {
-      // Inny błąd (np. sieciowy) — pokaż ogólny komunikat
       if (mounted) setState(() => _errorMessage = l10n.authErrorGeneric);
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -267,7 +345,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
                   // Przycisk logowania
                   GradientButton(
-                    onPressed: _loading ? null : _submit,
+                    onPressed: (_loading || _isLocked) ? null : _submit,
                     child: _loading
                         ? const SizedBox(
                             height: 20,
@@ -360,21 +438,34 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Future<void> _showResetDialog(
       BuildContext context, AppLocalizations l10n) async {
     final ctrl = TextEditingController(text: _emailCtrl.text);
+    final formKey = GlobalKey<FormState>();
     await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.authForgotPassword),
-        content: TextField(
-          controller: ctrl,
-          keyboardType: TextInputType.emailAddress,
-          decoration: InputDecoration(labelText: l10n.authEmail),
+        content: Form(
+          key: formKey,
+          child: TextFormField(
+            controller: ctrl,
+            keyboardType: TextInputType.emailAddress,
+            autofocus: true,
+            decoration: InputDecoration(labelText: l10n.authEmail),
+            validator: (v) {
+              if (v == null || v.trim().isEmpty) return l10n.formFieldRequired;
+              if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(v.trim())) {
+                return l10n.authErrorInvalidEmail;
+              }
+              return null;
+            },
+          ),
         ),
         actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: Text(l10n.commonCancel)),
-          FilledButton(
-            onPressed: () async {
+          DialogActions(
+            cancelLabel: l10n.commonCancel,
+            actionLabel: l10n.authResetPasswordButton,
+            onCancel: () => Navigator.pop(ctx),
+            onAction: () async {
+              if (!formKey.currentState!.validate()) return;
               final messenger = ScaffoldMessenger.of(context);
               await ref
                   .read(authRepositoryProvider)
@@ -386,7 +477,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 );
               }
             },
-            child: Text(l10n.authResetPasswordButton),
           ),
         ],
       ),

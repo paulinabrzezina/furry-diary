@@ -5,25 +5,17 @@ import 'package:go_router/go_router.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/utils/date_utils.dart';
 import '../../../l10n/app_localizations.dart';
+import '../../../shared/widgets/dialog_actions.dart';
 import '../../../shared/widgets/gradient_app_bar.dart';
 import '../../../shared/widgets/gradient_button.dart';
 import '../../../shared/widgets/pet_avatar.dart';
-import '../../pets/data/pet_repository.dart';
 import '../../pets/domain/pet_model.dart';
+import '../data/event_providers.dart';
 import '../data/event_repository.dart';
 import '../domain/event_model.dart';
 import '../domain/event_type.dart';
 
-final _eventPetProvider =
-    StreamProvider.autoDispose.family<Pet?, String>((ref, petId) =>
-        ref.watch(petRepositoryProvider).watchPet(petId));
-
-
-final _eventByIdProvider =
-    StreamProvider.autoDispose.family<PetEvent?, String>((ref, eventId) =>
-        ref.watch(eventRepositoryProvider).watchEvent(eventId));
-
-class EventDetailScreen extends ConsumerWidget {
+class EventDetailScreen extends ConsumerStatefulWidget {
   const EventDetailScreen({
     super.key,
     required this.eventId,
@@ -33,9 +25,15 @@ class EventDetailScreen extends ConsumerWidget {
   final String eventId;
   final PetEvent? event;
 
-  Future<void> _showVirtualActions(BuildContext context, WidgetRef ref, PetEvent e) async {
+  @override
+  ConsumerState<EventDetailScreen> createState() => _EventDetailScreenState();
+}
+
+class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
+  bool _deleting = false;
+
+  Future<void> _showVirtualActions(PetEvent e) async {
     final l10n = AppLocalizations.of(context);
-    final isPl = l10n.localeName == 'pl';
     final repo = ref.read(eventRepositoryProvider);
     await showModalBottomSheet<void>(
       context: context,
@@ -45,9 +43,7 @@ class EventDetailScreen extends ConsumerWidget {
           children: [
             ListTile(
               leading: const Icon(Icons.delete_outline),
-              title: Text(isPl
-                  ? 'Usuń to wystąpienie'
-                  : 'Delete this occurrence'),
+              title: Text(l10n.eventDeleteOccurrence),
               onTap: () async {
                 Navigator.pop(ctx);
                 await repo.deleteOccurrence(e);
@@ -56,9 +52,7 @@ class EventDetailScreen extends ConsumerWidget {
             ),
             ListTile(
               leading: const Icon(Icons.remove_circle_outline),
-              title: Text(isPl
-                  ? 'Usuń to i kolejne wystąpienia'
-                  : 'Delete this and future occurrences'),
+              title: Text(l10n.eventDeleteFromHere),
               onTap: () async {
                 Navigator.pop(ctx);
                 await repo.deleteSeriesFromDate(e.templateId!, e.dateTime);
@@ -67,7 +61,7 @@ class EventDetailScreen extends ConsumerWidget {
             ),
             ListTile(
               leading: const Icon(Icons.delete_forever_outlined),
-              title: Text(isPl ? 'Usuń całą serię' : 'Delete entire series'),
+              title: Text(l10n.eventDeleteSeries),
               onTap: () async {
                 Navigator.pop(ctx);
                 await repo.deleteSeries(e.templateId!);
@@ -76,7 +70,7 @@ class EventDetailScreen extends ConsumerWidget {
             ),
             ListTile(
               leading: const Icon(Icons.edit_outlined),
-              title: Text(isPl ? 'Edytuj serię' : 'Edit series'),
+              title: Text(l10n.eventEditSeries),
               onTap: () {
                 Navigator.pop(ctx);
                 context.push(
@@ -90,18 +84,45 @@ class EventDetailScreen extends ConsumerWidget {
     );
   }
 
+  Future<void> _confirmDelete(PetEvent e) async {
+    final l10n = AppLocalizations.of(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.commonConfirmDelete),
+        actions: [
+          DialogActions(
+            cancelLabel: l10n.commonCancel,
+            actionLabel: l10n.commonDelete,
+            onCancel: () => Navigator.pop(ctx, false),
+            onAction: () => Navigator.pop(ctx, true),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _deleting = true);
+    try {
+      await ref.read(eventRepositoryProvider).deleteEvent(e);
+      if (mounted) context.pop();
+    } finally {
+      if (mounted) setState(() => _deleting = false);
+    }
+  }
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final resolvedEvent = ref.watch(_eventByIdProvider(eventId)).valueOrNull ?? event;
+  Widget build(BuildContext context) {
+    final resolvedEvent =
+        ref.watch(eventByIdProvider(widget.eventId)).valueOrNull ??
+            widget.event;
 
     if (resolvedEvent == null) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
     final l10n = AppLocalizations.of(context);
-    final isPl = l10n.localeName == 'pl';
     final pet = resolvedEvent.petId != null
-        ? ref.watch(_eventPetProvider(resolvedEvent.petId!)).valueOrNull
+        ? ref.watch(eventPetProvider(resolvedEvent.petId!)).valueOrNull
         : null;
     final repo = ref.read(eventRepositoryProvider);
 
@@ -112,9 +133,9 @@ class EventDetailScreen extends ConsumerWidget {
           if (resolvedEvent.isVirtual)
             IconButton(
               icon: const Icon(Icons.more_vert),
-              onPressed: () => _showVirtualActions(context, ref, resolvedEvent),
+              onPressed: () => _showVirtualActions(resolvedEvent),
             )
-          else
+          else ...[
             IconButton(
               icon: const Icon(Icons.edit_outlined),
               onPressed: () => context.push(
@@ -122,6 +143,17 @@ class EventDetailScreen extends ConsumerWidget {
                 extra: resolvedEvent,
               ),
             ),
+            IconButton(
+              icon: _deleting
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.delete_outlined),
+              onPressed: _deleting ? null : () => _confirmDelete(resolvedEvent),
+            ),
+          ],
         ],
       ),
       body: SafeArea(
@@ -163,9 +195,6 @@ class EventDetailScreen extends ConsumerWidget {
                         resolvedEvent.title,
                         style: Theme.of(context).textTheme.titleMedium?.copyWith(
                               fontWeight: FontWeight.bold,
-                              decoration: resolvedEvent.isDone
-                                  ? TextDecoration.lineThrough
-                                  : null,
                             ),
                       ),
                     ),
@@ -242,7 +271,7 @@ class EventDetailScreen extends ConsumerWidget {
                           _DetailRow(
                             icon: const Icon(Icons.repeat, size: 18, color: Color(0xFF7925B8)),
                             child: Text(
-                              isPl ? 'Wydarzenie cykliczne' : 'Recurring event',
+                              l10n.eventRecurring,
                               style: Theme.of(context).textTheme.bodyMedium,
                             ),
                           ),
@@ -262,7 +291,7 @@ class EventDetailScreen extends ConsumerWidget {
                   context.pop();
                 },
                 icon: const Icon(Icons.undo),
-                label: Text(isPl ? 'Oznacz jako niewykonane' : 'Mark as undone'),
+                label: Text(l10n.eventMarkUndone),
                 style: OutlinedButton.styleFrom(
                   minimumSize: const Size(double.infinity, 48),
                   shape: RoundedRectangleBorder(
@@ -281,7 +310,7 @@ class EventDetailScreen extends ConsumerWidget {
                   children: [
                     const Icon(Icons.check_circle_outline),
                     const SizedBox(width: 8),
-                    Text(isPl ? 'Oznacz jako wykonane' : 'Mark as done'),
+                    Text(l10n.eventIsDone),
                   ],
                 ),
               ),

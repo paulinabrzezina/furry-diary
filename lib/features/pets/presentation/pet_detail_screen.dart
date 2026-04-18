@@ -11,26 +11,20 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../../shared/widgets/event_badge.dart';
+import '../../../shared/widgets/error_view.dart';
 import '../../../shared/widgets/gradient_app_bar.dart';
+import '../../../shared/widgets/dialog_actions.dart';
 import '../../../shared/widgets/gradient_button.dart';
 import '../../../shared/widgets/event_tile.dart';
 import '../../../shared/widgets/pet_avatar.dart';
-import '../../events/data/event_repository.dart';
 import '../../events/domain/event_model.dart';
 import '../../events/domain/event_type.dart';
 import '../../weight/presentation/weight_section.dart';
+import '../data/pet_providers.dart';
 import '../data/pet_repository.dart';
 import '../domain/pet_model.dart';
 import '../domain/pet_sex.dart';
 import '../domain/pet_species.dart';
-
-final _petDetailProvider =
-    StreamProvider.autoDispose.family<Pet?, String>((ref, petId) =>
-        ref.watch(petRepositoryProvider).watchPet(petId));
-
-final _petEventsProvider =
-    StreamProvider.autoDispose.family<List<PetEvent>, String>((ref, petId) =>
-        ref.watch(eventRepositoryProvider).watchEventsForPet(petId));
 
 class PetDetailScreen extends ConsumerStatefulWidget {
   const PetDetailScreen({super.key, required this.petId});
@@ -127,28 +121,11 @@ class _PetDetailScreenState extends ConsumerState<PetDetailScreen>
         title: Text(l10n.commonConfirmDelete),
         content: Text(l10n.petDeleteConfirm(pet.name)),
         actions: [
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton(
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size(double.infinity, 48),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                  ),
-                  onPressed: () => Navigator.pop(ctx, false),
-                  child: Text(l10n.commonNo),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: GradientButton(
-                  onPressed: () => Navigator.pop(ctx, true),
-                  child: Text(l10n.commonDelete),
-                ),
-              ),
-            ],
+          DialogActions(
+            cancelLabel: l10n.commonCancel,
+            actionLabel: l10n.commonDelete,
+            onCancel: () => Navigator.pop(ctx, false),
+            onAction: () => Navigator.pop(ctx, true),
           ),
         ],
       ),
@@ -162,13 +139,12 @@ class _PetDetailScreenState extends ConsumerState<PetDetailScreen>
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final petAsync = ref.watch(_petDetailProvider(widget.petId));
+    final petAsync = ref.watch(petDetailProvider(widget.petId));
 
     return petAsync.when(
       loading: () => const Scaffold(
           body: Center(child: CircularProgressIndicator())),
-      error: (e, _) =>
-          Scaffold(body: Center(child: Text(e.toString()))),
+      error: (e, _) => Scaffold(body: ErrorView(error: e)),
       data: (pet) {
         if (pet == null) {
           return Scaffold(
@@ -367,12 +343,8 @@ class _PetInfoHeader extends ConsumerWidget {
                       fit: BoxFit.cover,
                     )
                   : DecoratedBox(
-                      decoration: const BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [Color(0xFFDDD8F8), Color(0xFF9480E0)],
-                        ),
+                      decoration: BoxDecoration(
+                        gradient: pet.species.gradient,
                       ),
                       child: Align(
                         alignment: const Alignment(0, 0.4),
@@ -483,7 +455,7 @@ class _EventsTabState extends ConsumerState<_EventsTab> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final locale = ref.watch(localeProvider).languageCode;
-    final eventsAsync = ref.watch(_petEventsProvider(widget.pet.id));
+    final eventsAsync = ref.watch(petEventsProvider(widget.pet.id));
     final now = DateTime.now();
 
     final allEvents = eventsAsync.valueOrNull ?? [];
@@ -507,8 +479,6 @@ class _EventsTabState extends ConsumerState<_EventsTab> {
     }
     past.sort((a, b) => b.dateTime.compareTo(a.dateTime));
 
-    final isPl = l10n.localeName == 'pl';
-
     return ListView(
       key: const PageStorageKey('events'),
       padding: const EdgeInsets.all(16),
@@ -521,7 +491,7 @@ class _EventsTabState extends ConsumerState<_EventsTab> {
             runSpacing: 4,
             children: [
               _TypeChip(
-                label: isPl ? 'Wszystkie' : 'All',
+                label: l10n.commonAll,
                 color: Theme.of(context).colorScheme.outline,
                 selected: _filter == null,
                 onTap: () => setState(() => _filter = null),
@@ -654,7 +624,7 @@ class _InfoCell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(icon, size: 16, color: const Color(0xFF7925B8)),
           const SizedBox(width: 6),
@@ -664,11 +634,12 @@ class _InfoCell extends StatelessWidget {
           if (copyable)
             GestureDetector(
               onTap: () {
+                final l10n = AppLocalizations.of(context);
                 Clipboard.setData(ClipboardData(text: value));
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Skopiowano'),
-                    duration: Duration(seconds: 2),
+                  SnackBar(
+                    content: Text(l10n.petCopied),
+                    duration: const Duration(seconds: 2),
                     behavior: SnackBarBehavior.floating,
                   ),
                 );
@@ -750,24 +721,24 @@ class _SharePetDialogState extends ConsumerState<_SharePetDialog> {
     Navigator.of(context).pop();
 
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Zwierzę zostało udostępnione.'),
+      SnackBar(
+        content: Text(AppLocalizations.of(context).petSharedSuccess),
         behavior: SnackBarBehavior.floating,
-        duration: Duration(seconds: 3),
+        duration: const Duration(seconds: 3),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final isPl = AppLocalizations.of(context).localeName == 'pl';
+    final l10n = AppLocalizations.of(context);
 
     return AlertDialog(
       title: Row(
         children: [
           const Icon(Icons.person_add_outlined, size: 22),
           const SizedBox(width: 10),
-          Text(isPl ? 'Udostępnij zwierzaka' : 'Share pet'),
+          Text(l10n.petShareTitle),
         ],
       ),
       content: Form(
@@ -777,37 +748,27 @@ class _SharePetDialogState extends ConsumerState<_SharePetDialog> {
           autofocus: true,
           keyboardType: TextInputType.emailAddress,
           decoration: InputDecoration(
-            labelText: isPl ? 'Adres e-mail' : 'E-mail address',
+            labelText: l10n.authEmail,
             prefixIcon: const Icon(Icons.email_outlined),
           ),
           validator: (v) {
             if (v == null || v.trim().isEmpty) {
-              return isPl ? 'Podaj adres e-mail' : 'Enter an e-mail address';
+              return l10n.petShareEmailRequired;
             }
             if (!RegExp(r'^[^@]+@[^@]+\.[^@]+').hasMatch(v.trim())) {
-              return isPl ? 'Nieprawidłowy adres e-mail' : 'Invalid e-mail address';
+              return l10n.authErrorInvalidEmail;
             }
             return null;
           },
         ),
       ),
       actions: [
-        TextButton(
-          onPressed: _loading ? null : () => Navigator.of(context).pop(),
-          child: Text(isPl ? 'Anuluj' : 'Cancel'),
-        ),
-        FilledButton(
-          onPressed: _loading ? null : _submit,
-          child: _loading
-              ? const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: Colors.white,
-                  ),
-                )
-              : Text(isPl ? 'Udostępnij' : 'Share'),
+        DialogActions(
+          cancelLabel: l10n.commonCancel,
+          actionLabel: l10n.petShareButton,
+          loading: _loading,
+          onCancel: () => Navigator.of(context).pop(),
+          onAction: _submit,
         ),
       ],
     );

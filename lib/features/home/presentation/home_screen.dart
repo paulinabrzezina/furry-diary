@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/router/app_router.dart';
 import '../../../l10n/app_localizations.dart';
+import '../../../shared/widgets/error_view.dart';
 import '../../../shared/widgets/event_tile.dart';
 import '../../../shared/widgets/gradient_app_bar.dart';
 import '../../../shared/widgets/paw_svg_icon.dart';
@@ -27,7 +28,7 @@ class HomeScreen extends ConsumerWidget {
       appBar: GradientAppBar(title: Text(l10n.navHome)),
       body: petsAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text(e.toString())),
+        error: (e, _) => ErrorView(error: e),
         data: (pets) {
           if (pets.isEmpty) {
             return Center(

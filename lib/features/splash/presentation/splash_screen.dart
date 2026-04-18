@@ -1,23 +1,29 @@
 import 'dart:math' as math;
 import 'dart:ui';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-class SplashScreen extends StatefulWidget {
+import '../../pets/data/pet_repository.dart';
+
+class SplashScreen extends ConsumerStatefulWidget {
   const SplashScreen({super.key});
 
   @override
-  State<SplashScreen> createState() => _SplashScreenState();
+  ConsumerState<SplashScreen> createState() => _SplashScreenState();
 }
 
-class _SplashScreenState extends State<SplashScreen>
+class _SplashScreenState extends ConsumerState<SplashScreen>
     with TickerProviderStateMixin {
   late final AnimationController _fadeController;
   late final AnimationController _loaderController;
   late final Animation<double> _fade;
   late final Animation<double> _scale;
   late final Animation<double> _progress;
+
+  bool _imagesCached = false;
 
   @override
   void initState() {
@@ -35,12 +41,14 @@ class _SplashScreenState extends State<SplashScreen>
 
     _loaderController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 2000),
+      duration: const Duration(milliseconds: 8000),
     )..forward();
 
-    _progress = CurvedAnimation(
-      parent: _loaderController,
-      curve: Curves.easeInOut,
+    _progress = Tween<double>(begin: 0.0, end: 0.88).animate(
+      CurvedAnimation(
+        parent: _loaderController,
+        curve: Curves.easeOut,
+      ),
     );
   }
 
@@ -49,6 +57,17 @@ class _SplashScreenState extends State<SplashScreen>
     _fadeController.dispose();
     _loaderController.dispose();
     super.dispose();
+  }
+
+  void _precachePetPhotos(List<dynamic> pets) {
+    if (_imagesCached) return;
+    _imagesCached = true;
+    for (final pet in pets) {
+      final url = pet.photoUrl as String?;
+      if (url != null && url.isNotEmpty) {
+        precacheImage(CachedNetworkImageProvider(url), context);
+      }
+    }
   }
 
   Widget _buildLoader() {
@@ -62,7 +81,6 @@ class _SplashScreenState extends State<SplashScreen>
               builder: (context, constraints) {
                 final barWidth = constraints.maxWidth;
                 final fillWidth = barWidth * _progress.value;
-                // Paw centered at right edge of fill, clamped inside bar
                 final pawLeft = (fillWidth - 22).clamp(0.0, barWidth - 22.0);
 
                 return SizedBox(
@@ -70,7 +88,6 @@ class _SplashScreenState extends State<SplashScreen>
                   child: Stack(
                     clipBehavior: Clip.none,
                     children: [
-                      // Bar — background + fill fully clipped together
                       Positioned(
                         top: 14,
                         left: 0,
@@ -80,9 +97,7 @@ class _SplashScreenState extends State<SplashScreen>
                           borderRadius: BorderRadius.circular(14),
                           child: Stack(
                             children: [
-                              // Background
                               Container(color: const Color(0xFF5E3B81)),
-                              // Fill (grows left → right, never overflows clip)
                               Positioned(
                                 left: 0,
                                 top: 0,
@@ -100,7 +115,6 @@ class _SplashScreenState extends State<SplashScreen>
                           ),
                         ),
                       ),
-                      // Glow — mirrors fill but outside the clip so shadow is visible
                       if (fillWidth > 0)
                         Positioned(
                           top: 14,
@@ -120,7 +134,6 @@ class _SplashScreenState extends State<SplashScreen>
                             ),
                           ),
                         ),
-                      // Paw — outside the clip so it can float above the bar
                       Positioned(
                         left: pawLeft,
                         top: 0,
@@ -129,7 +142,6 @@ class _SplashScreenState extends State<SplashScreen>
                           child: Stack(
                             alignment: Alignment.center,
                             children: [
-                              // Rozmyta kopia — symulacja cienia
                               Transform.translate(
                                 offset: const Offset(2, 5),
                                 child: RepaintBoundary(
@@ -146,7 +158,6 @@ class _SplashScreenState extends State<SplashScreen>
                                   ),
                                 ),
                               ),
-                              // Właściwa ikona
                               SvgPicture.asset(
                                 'assets/icons/paw.svg',
                                 width: 36,
@@ -173,6 +184,9 @@ class _SplashScreenState extends State<SplashScreen>
 
   @override
   Widget build(BuildContext context) {
+    final pets = ref.watch(petsStreamProvider).valueOrNull ?? [];
+    if (pets.isNotEmpty) _precachePetPhotos(pets);
+
     return Scaffold(
       body: Container(
         decoration: const BoxDecoration(
@@ -184,7 +198,6 @@ class _SplashScreenState extends State<SplashScreen>
         ),
         child: Stack(
           children: [
-            // Above logo — left
             Positioned(
               top: 70,
               left: -5,
@@ -205,7 +218,6 @@ class _SplashScreenState extends State<SplashScreen>
                 ),
               ),
             ),
-            // Above logo — right
             Positioned(
               top: 90,
               right: -42,
@@ -226,7 +238,6 @@ class _SplashScreenState extends State<SplashScreen>
                 ),
               ),
             ),
-            // Background paw — bottom-left
             Positioned(
               left: -20,
               bottom: 50,
@@ -247,7 +258,6 @@ class _SplashScreenState extends State<SplashScreen>
                 ),
               ),
             ),
-            // Background paw — bottom-right
             Positioned(
               right: -20,
               bottom: -20,
@@ -312,8 +322,8 @@ class _SplashScreenState extends State<SplashScreen>
                       ),
                     ),
                   ),
+                ),
               ),
-            ),
             ),
             Align(
               alignment: Alignment.center,

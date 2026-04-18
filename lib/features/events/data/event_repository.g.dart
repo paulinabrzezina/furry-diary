@@ -6,7 +6,7 @@ part of 'event_repository.dart';
 // RiverpodGenerator
 // **************************************************************************
 
-String _$eventRepositoryHash() => r'3db85cdc884b412a0d7463b557eb4ac89c1fac8a';
+String _$eventRepositoryHash() => r'ec3153337d82bb19e1873b444d968acc91d5739a';
 
 /// See also [eventRepository].
 @ProviderFor(eventRepository)

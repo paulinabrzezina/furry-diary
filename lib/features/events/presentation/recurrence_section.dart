@@ -77,13 +77,13 @@ class _RecurrenceSectionState extends State<RecurrenceSection> {
   }
 
   Future<void> _pickEndDate(BuildContext context) async {
-    final isPl = AppLocalizations.of(context).localeName == 'pl';
+    final l10n = AppLocalizations.of(context);
     final picked = await showDatePicker(
       context: context,
       initialDate: _endDate ?? DateTime.now().add(const Duration(days: 30)),
       firstDate: DateTime.now(),
       lastDate: DateTime(2100),
-      helpText: isPl ? 'Data końcowa serii' : 'Series end date',
+      helpText: l10n.recurrenceSeriesEndDate,
     );
     if (picked != null) {
       setState(() => _endDate = picked);
@@ -94,7 +94,6 @@ class _RecurrenceSectionState extends State<RecurrenceSection> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final isPl = l10n.localeName == 'pl';
     final theme = Theme.of(context);
 
     return Column(
@@ -103,7 +102,7 @@ class _RecurrenceSectionState extends State<RecurrenceSection> {
         // Przełącznik główny
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
-          title: Text(isPl ? 'Powtarzaj' : 'Repeat'),
+          title: Text(l10n.recurrenceRepeat),
           value: _enabled,
           onChanged: (v) {
             setState(() => _enabled = v);
@@ -113,7 +112,7 @@ class _RecurrenceSectionState extends State<RecurrenceSection> {
 
         if (_enabled) ...[
           // Typ powtarzania
-          Text(isPl ? 'Typ:' : 'Type:',
+          Text(l10n.recurrenceType,
               style: theme.textTheme.labelMedium
                   ?.copyWith(color: theme.colorScheme.outline)),
           const SizedBox(height: 4),
@@ -121,13 +120,13 @@ class _RecurrenceSectionState extends State<RecurrenceSection> {
             segments: [
               ButtonSegment(
                 value: RecurrenceType.afterDone,
-                label: Text(isPl ? 'Po wykonaniu' : 'After done',
+                label: Text(l10n.recurrenceAfterDone,
                     style: const TextStyle(fontSize: 12)),
                 icon: const Icon(Icons.check_circle_outline, size: 16),
               ),
               ButtonSegment(
                 value: RecurrenceType.fixed,
-                label: Text(isPl ? 'Co ustalony czas' : 'Fixed schedule',
+                label: Text(l10n.recurrenceFixed,
                     style: const TextStyle(fontSize: 12)),
                 icon: const Icon(Icons.schedule, size: 16),
               ),
@@ -141,19 +140,15 @@ class _RecurrenceSectionState extends State<RecurrenceSection> {
           const SizedBox(height: 4),
           Text(
             _type == RecurrenceType.afterDone
-                ? (isPl
-                    ? 'Następne wydarzenie zaplanowane od momentu oznaczenia jako wykonane'
-                    : 'Next event scheduled from when marked as done')
-                : (isPl
-                    ? 'Następne wydarzenie zaplanowane od pierwotnej daty'
-                    : 'Next event scheduled from the original date'),
+                ? l10n.recurrenceAfterDoneDesc
+                : l10n.recurrenceFixedDesc,
             style: theme.textTheme.bodySmall
                 ?.copyWith(color: theme.colorScheme.outline),
           ),
           const SizedBox(height: 12),
 
           // Presety
-          Text(isPl ? 'Co ile:' : 'Every:',
+          Text(l10n.recurrenceEvery,
               style: theme.textTheme.labelMedium
                   ?.copyWith(color: theme.colorScheme.outline)),
           const SizedBox(height: 8),
@@ -163,10 +158,9 @@ class _RecurrenceSectionState extends State<RecurrenceSection> {
             children: [
               ...List.generate(RecurrencePreset.all.length, (i) {
                 final preset = RecurrencePreset.all[i];
-                final label = isPl ? preset.labelPl : preset.labelEn;
                 final selected = !_custom && _selectedPreset == i;
                 return ChoiceChip(
-                  label: Text(label,
+                  label: Text(preset.label(l10n),
                       textAlign: TextAlign.center,
                       style: const TextStyle(fontSize: 12)),
                   selected: selected,
@@ -180,7 +174,7 @@ class _RecurrenceSectionState extends State<RecurrenceSection> {
                 );
               }),
               ChoiceChip(
-                label: Text(isPl ? 'Własny' : 'Custom',
+                label: Text(l10n.recurrenceCustom,
                     style: const TextStyle(fontSize: 12)),
                 selected: _custom,
                 onSelected: (_) {
@@ -217,8 +211,7 @@ class _RecurrenceSectionState extends State<RecurrenceSection> {
                   child: DropdownButtonFormField<RecurrenceUnit>(
                     value: _customUnit,
                     items: RecurrenceUnit.values.map((u) {
-                      final label = isPl ? u.labelPl(1) : u.labelEn(1);
-                      return DropdownMenuItem(value: u, child: Text(label));
+                      return DropdownMenuItem(value: u, child: Text(u.label(l10n)));
                     }).toList(),
                     onChanged: (u) {
                       setState(() => _customUnit = u!);
@@ -232,7 +225,7 @@ class _RecurrenceSectionState extends State<RecurrenceSection> {
           const SizedBox(height: 12),
 
           // Data końcowa serii (opcjonalna)
-          Text(isPl ? 'Koniec serii:' : 'Series end:',
+          Text(l10n.recurrenceSeriesEnd,
               style: theme.textTheme.labelMedium
                   ?.copyWith(color: theme.colorScheme.outline)),
           const SizedBox(height: 4),
@@ -255,7 +248,7 @@ class _RecurrenceSectionState extends State<RecurrenceSection> {
                     child: Text(
                       _endDate != null
                           ? DateFormat('dd.MM.yyyy').format(_endDate!)
-                          : (isPl ? 'Bez końca' : 'No end'),
+                          : l10n.recurrenceNoEnd,
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: _endDate != null
                             ? null
@@ -269,7 +262,7 @@ class _RecurrenceSectionState extends State<RecurrenceSection> {
                 const SizedBox(width: 8),
                 IconButton(
                   icon: const Icon(Icons.clear),
-                  tooltip: isPl ? 'Usuń datę końcową' : 'Clear end date',
+                  tooltip: l10n.recurrenceClearEndDate,
                   onPressed: () {
                     setState(() => _endDate = null);
                     _notify();

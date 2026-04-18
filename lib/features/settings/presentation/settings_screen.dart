@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/providers/locale_provider.dart';
 import '../../../core/router/app_router.dart';
 import '../../../l10n/app_localizations.dart';
+import '../../admin/data/admin_providers.dart';
 import '../../auth/data/auth_repository.dart';
-import '../../auth/data/user_repository.dart';
+import '../../../core/providers/user_provider.dart';
 import '../../../shared/widgets/gradient_app_bar.dart';
 
 class SettingsScreen extends ConsumerWidget {
@@ -19,6 +21,7 @@ class SettingsScreen extends ConsumerWidget {
     final email = auth.currentUser?.email ?? '';
     final currentLocale = ref.watch(localeProvider);
     final userProfile = ref.watch(currentUserProfileProvider).valueOrNull;
+    final privacyUrl = ref.watch(privacyPolicyUrlProvider).valueOrNull;
 
     return Scaffold(
       appBar: GradientAppBar(title: Text(l10n.settingsTitle)),
@@ -59,12 +62,25 @@ class SettingsScreen extends ConsumerWidget {
             ListTile(
               leading: Icon(Icons.admin_panel_settings,
                   color: Theme.of(context).colorScheme.primary),
-              title: const Text('Panel admina'),
+              title: Text(l10n.adminTitle),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => context.push(AppRoutes.admin),
             ),
             const Divider(),
           ],
+
+          // Polityka prywatności
+          if (privacyUrl != null && privacyUrl.isNotEmpty)
+            ListTile(
+              leading: const Icon(Icons.privacy_tip_outlined),
+              title: Text(l10n.settingsPrivacyPolicy),
+              trailing: const Icon(Icons.open_in_new, size: 18),
+              onTap: () => launchUrl(
+                Uri.parse(privacyUrl),
+                mode: LaunchMode.externalApplication,
+              ),
+            ),
+          const Divider(),
 
           // Wyloguj
           ListTile(

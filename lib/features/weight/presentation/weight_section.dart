@@ -3,16 +3,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../../../core/utils/input_sanitizer.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../shared/widgets/gradient_button.dart';
+import '../data/weight_providers.dart';
 import '../data/weight_repository.dart';
 import '../domain/weight_entry.dart';
-
-final _weightProvider =
-    StreamProvider.autoDispose.family<List<WeightEntry>, String>(
-  (ref, petId) =>
-      ref.watch(weightRepositoryProvider).watchWeightsForPet(petId),
-);
 
 Future<void> showAddWeightSheet(BuildContext context, String petId) async {
   await showModalBottomSheet(
@@ -31,7 +27,7 @@ class WeightTabContent extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
-    final entries = ref.watch(_weightProvider(petId)).valueOrNull ?? [];
+    final entries = ref.watch(weightProvider(petId)).valueOrNull ?? [];
 
     if (entries.isEmpty) {
       return Center(
@@ -70,7 +66,7 @@ class WeightSection extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
-    final entriesAsync = ref.watch(_weightProvider(petId));
+    final entriesAsync = ref.watch(weightProvider(petId));
     final entries = entriesAsync.valueOrNull ?? [];
 
     final latestLabel = entries.isNotEmpty
@@ -392,7 +388,7 @@ class _AddWeightSheetState extends ConsumerState<_AddWeightSheet> {
             petId: widget.petId,
             weight: weight,
             date: _date,
-            note: _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
+            note: InputSanitizer.sanitize(_noteCtrl.text, maxLength: 200),
           );
       if (mounted) Navigator.of(context).pop();
     } finally {
@@ -460,6 +456,7 @@ class _AddWeightSheetState extends ConsumerState<_AddWeightSheet> {
 
             TextFormField(
               controller: _noteCtrl,
+              maxLength: 200,
               decoration: InputDecoration(labelText: l10n.weightFieldNote),
             ),
             const SizedBox(height: 24),

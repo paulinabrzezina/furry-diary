@@ -1,6 +1,8 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:equatable/equatable.dart';
 
+import '../../../l10n/app_localizations.dart';
+
 enum RecurrenceType {
   fixed,     // kolejne od pierwotnej daty wydarzenia
   afterDone, // kolejne od momentu oznaczenia jako wykonane
@@ -13,20 +15,12 @@ enum RecurrenceUnit {
   months,
   years;
 
-  String labelPl(int n) => switch (this) {
-        RecurrenceUnit.hours => 'godz.',
-        RecurrenceUnit.days => 'dni',
-        RecurrenceUnit.weeks => 'tydz.',
-        RecurrenceUnit.months => 'mies.',
-        RecurrenceUnit.years => 'lat(a)',
-      };
-
-  String labelEn(int n) => switch (this) {
-        RecurrenceUnit.hours => n == 1 ? 'hour' : 'hours',
-        RecurrenceUnit.days => n == 1 ? 'day' : 'days',
-        RecurrenceUnit.weeks => n == 1 ? 'week' : 'weeks',
-        RecurrenceUnit.months => n == 1 ? 'month' : 'months',
-        RecurrenceUnit.years => n == 1 ? 'year' : 'years',
+  String label(AppLocalizations l10n) => switch (this) {
+        RecurrenceUnit.hours => l10n.recurrenceUnitHours,
+        RecurrenceUnit.days => l10n.recurrenceUnitDays,
+        RecurrenceUnit.weeks => l10n.recurrenceUnitWeeks,
+        RecurrenceUnit.months => l10n.recurrenceUnitMonths,
+        RecurrenceUnit.years => l10n.recurrenceUnitYears,
       };
 
   static RecurrenceUnit fromString(String s) =>
@@ -150,6 +144,9 @@ class RecurrencePreset {
   final String labelPl;
   final String labelEn;
   final RecurrenceConfig config;
+
+  String label(AppLocalizations l10n) =>
+      l10n.localeName == 'pl' ? labelPl : labelEn;
 
   static const List<RecurrencePreset> all = [
     RecurrencePreset(

@@ -3,26 +3,21 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/utils/input_sanitizer.dart';
 import '../../../l10n/app_localizations.dart';
-import '../../pets/data/pet_repository.dart';
 import '../../pets/domain/pet_model.dart';
 import '../../products/data/product_repository.dart';
 import '../../products/domain/product_entry.dart';
+import '../../products/presentation/product_autocomplete_field.dart';
+import '../data/event_providers.dart';
 import '../data/event_repository.dart';
 import '../domain/event_model.dart';
 import '../domain/event_type.dart';
 import '../domain/recurrence_config.dart';
+import '../../../shared/widgets/dialog_actions.dart';
 import '../../../shared/widgets/gradient_app_bar.dart';
 import '../../../shared/widgets/gradient_button.dart';
 import 'recurrence_section.dart';
-
-final _petsForFormProvider = StreamProvider.autoDispose<List<Pet>>(
-  (ref) => ref.watch(petRepositoryProvider).watchPets(),
-);
-
-final _recentEventsProvider = StreamProvider.autoDispose<List<PetEvent>>(
-  (ref) => ref.watch(eventRepositoryProvider).watchRecentEvents(),
-);
 
 class EventFormScreen extends ConsumerStatefulWidget {
   const EventFormScreen({
@@ -115,14 +110,11 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
     final dateTime = DateTime(
       _date.year, _date.month, _date.day, _time.hour, _time.minute,
     );
-    final product =
-        _productCtrl.text.trim().isEmpty ? null : _productCtrl.text.trim();
-    final disease =
-        _diseaseCtrl.text.trim().isEmpty ? null : _diseaseCtrl.text.trim();
-
-    final title = _titleCtrl.text.trim().isEmpty
-        ? _type.label(l10n)
-        : _titleCtrl.text.trim();
+    final title = InputSanitizer.sanitize(_titleCtrl.text, maxLength: 100) ??
+        _type.label(l10n);
+    final product = InputSanitizer.sanitize(_productCtrl.text, maxLength: 100);
+    final disease = InputSanitizer.sanitize(_diseaseCtrl.text, maxLength: 100);
+    final notes = InputSanitizer.sanitize(_notesCtrl.text, maxLength: 1000);
 
     try {
       if (_isEditing) {
@@ -131,13 +123,12 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
             title: title,
             type: _type,
             dateTime: dateTime,
-            notes: _notesCtrl.text.trim().isEmpty
-                ? null
-                : _notesCtrl.text.trim(),
+            notes: notes,
             reminderMinutes: _reminderMinutes,
             recurrence: _recurrence,
             product: product,
             disease: disease,
+            petId: _selectedPetId,
           ));
         }
       } else {
@@ -146,9 +137,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
           title: title,
           type: _type,
           dateTime: dateTime,
-          notes: _notesCtrl.text.trim().isEmpty
-              ? null
-              : _notesCtrl.text.trim(),
+          notes: notes,
           reminderMinutes: _reminderMinutes,
           recurrence: _recurrence,
           product: product,
@@ -164,8 +153,6 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
   Future<void> _confirmDelete(
       BuildContext context, AppLocalizations l10n) async {
     if (_event == null) return;
-    final isPl = l10n.localeName == 'pl';
-
     // Szablon serii fixed → pokaż 3 opcje
     if (_event!.isTemplate) {
       final repo = ref.read(eventRepositoryProvider);
@@ -177,7 +164,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
             children: [
               ListTile(
                 leading: const Icon(Icons.delete_forever_outlined),
-                title: Text(isPl ? 'Usuń całą serię' : 'Delete entire series'),
+                title: Text(l10n.eventDeleteSeries),
                 onTap: () async {
                   Navigator.pop(ctx);
                   await repo.deleteSeries(_event!.id);
@@ -197,12 +184,12 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
       builder: (ctx) => AlertDialog(
         title: Text(l10n.commonConfirmDelete),
         actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: Text(l10n.commonNo)),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: Text(l10n.commonDelete)),
+          DialogActions(
+            cancelLabel: l10n.commonCancel,
+            actionLabel: l10n.commonDelete,
+            onCancel: () => Navigator.pop(ctx, false),
+            onAction: () => Navigator.pop(ctx, true),
+          ),
         ],
       ),
     );
@@ -233,7 +220,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
 
-    final petsAsync = ref.watch(_petsForFormProvider);
+    final petsAsync = ref.watch(petsForFormProvider);
     if (!_isEditing && _selectedPetId == null) {
       petsAsync.whenData((pets) {
         if (pets.length == 1) {
@@ -246,7 +233,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
       });
     }
 
-    final allEvents = ref.watch(_recentEventsProvider).valueOrNull ?? [];
+    final allEvents = ref.watch(recentEventsProvider).valueOrNull ?? [];
     final dbProducts = _hasProduct
         ? (ref.watch(productsByTypeProvider(_type)).valueOrNull ?? <ProductEntry>[])
         : <ProductEntry>[];
@@ -301,7 +288,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
                 items: [
                   DropdownMenuItem<String>(
                     value: null,
-                    child: Text(l10n.localeName == 'pl' ? 'Brak' : 'None'),
+                    child: Text(l10n.commonNone),
                   ),
                   ...pets.map((p) => DropdownMenuItem(
                         value: p.id,
@@ -323,7 +310,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
 
             // Preparat (leczenie / szczepienie / odrobaczanie)
             if (_hasProduct) ...[
-              _ProductAutocomplete(
+              ProductAutocompleteField(
                 controller: _productCtrl,
                 focusNode: _productFocusNode,
                 label: l10n.eventFieldProduct,
@@ -526,73 +513,3 @@ Future<TimeOfDay?> _showWheelTimePicker(
 }
 
 /// Pole "Preparat" z podpowiedziami z historii.
-class _ProductAutocomplete extends StatelessWidget {
-  const _ProductAutocomplete({
-    required this.controller,
-    required this.focusNode,
-    required this.label,
-    required this.productMap,
-    required this.onSelected,
-  });
-
-  final TextEditingController controller;
-  final FocusNode focusNode;
-  final String label;
-  final Map<String, String?> productMap;
-  final ValueChanged<String> onSelected;
-
-  @override
-  Widget build(BuildContext context) {
-    final options = productMap.keys.toList();
-
-    return RawAutocomplete<String>(
-      textEditingController: controller,
-      focusNode: focusNode,
-      optionsBuilder: (textEditingValue) {
-        if (textEditingValue.text.isEmpty) return const [];
-        final query = textEditingValue.text.toLowerCase();
-        return options
-            .where((o) => o.toLowerCase().contains(query))
-            .toList();
-      },
-      onSelected: (selection) {
-        controller.text = selection;
-        onSelected(selection);
-      },
-      fieldViewBuilder: (context, ctrl, fn, onFieldSubmitted) {
-        return TextFormField(
-          controller: ctrl,
-          focusNode: fn,
-          maxLength: 100,
-          decoration: InputDecoration(labelText: label, counterText: ''),
-          onFieldSubmitted: (_) => onFieldSubmitted(),
-        );
-      },
-      optionsViewBuilder: (context, onSelected, options) {
-        return Align(
-          alignment: Alignment.topLeft,
-          child: Material(
-            elevation: 4,
-            borderRadius: BorderRadius.circular(8),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 200),
-              child: ListView.builder(
-                padding: EdgeInsets.zero,
-                shrinkWrap: true,
-                itemCount: options.length,
-                itemBuilder: (context, index) {
-                  final option = options.elementAt(index);
-                  return ListTile(
-                    dense: true,
-                    title: Text(option),
-                    onTap: () => onSelected(option),
-                  );
-                },
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-}

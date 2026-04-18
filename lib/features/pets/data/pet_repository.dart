@@ -5,6 +5,8 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/constants/app_constants.dart';
+import '../../../core/providers/auth_provider.dart';
+import '../domain/i_pet_repository.dart';
 import '../domain/pet_model.dart';
 import '../domain/pet_sex.dart';
 import '../domain/pet_species.dart';
@@ -25,14 +27,9 @@ final petsStreamProvider = StreamProvider<List<Pet>>((ref) {
   return ref.read(petRepositoryProvider).watchPets();
 });
 
-/// Wspólny provider stanu auth — używany przez petsStreamProvider i upcomingEventsProvider.
-final authUserProvider = StreamProvider<User?>((ref) =>
-    FirebaseAuth.instance.authStateChanges());
-
 /// Stream nieprzeczytanych powiadomień bieżącego użytkownika.
 final pendingNotificationsProvider =
     StreamProvider<List<Map<String, dynamic>>>((ref) {
-  ref.keepAlive();
   final uid = FirebaseAuth.instance.currentUser?.uid;
   if (uid == null) return const Stream.empty();
   return FirebaseFirestore.instance
@@ -47,7 +44,7 @@ final pendingNotificationsProvider =
           .toList());
 });
 
-class PetRepository {
+class PetRepository implements IPetRepository {
   final _firestore = FirebaseFirestore.instance;
   final _auth = FirebaseAuth.instance;
   final _uuid = const Uuid();
@@ -123,11 +120,28 @@ class PetRepository {
     return pet;
   }
 
+  /// Weryfikuje że bieżący użytkownik jest właścicielem zwierzaka.
+  /// Rzuca [StateError] jeśli nie ma dostępu — jako defense-in-depth
+  /// (pierwsza linia obrony to Firestore Security Rules).
+  Future<List<String>> _assertOwner(String petId) async {
+    final doc = await _collection.doc(petId).get();
+    if (!doc.exists) throw StateError('Pet not found: $petId');
+    final ownerIds =
+        (doc.data()!['ownerIds'] as List<dynamic>?)?.cast<String>() ?? [];
+    if (!ownerIds.contains(_userId)) {
+      throw StateError('Access denied: user is not an owner of pet $petId');
+    }
+    return ownerIds;
+  }
+
   Future<void> updatePet(Pet pet) async {
+    await _assertOwner(pet.id);
     await _collection.doc(pet.id).update(pet.toFirestore());
   }
 
   Future<void> deletePet(String petId) async {
+    await _assertOwner(petId);
+
     final events = await _userEvents.where('petId', isEqualTo: petId).get();
     final weights = await _userWeights.where('petId', isEqualTo: petId).get();
 
@@ -144,6 +158,7 @@ class PetRepository {
 
   /// Usuwa bieżącego użytkownika z listy właścicieli (nie kasuje zwierzaka).
   Future<void> leavePet(String petId) async {
+    await _assertOwner(petId);
     await _collection.doc(petId).update({
       'ownerIds': FieldValue.arrayRemove([_userId]),
     });
@@ -151,30 +166,28 @@ class PetRepository {
 
   /// Udostępnia zwierzaka użytkownikowi o podanym emailu.
   ///
-  /// Zwraca `true` jeśli użytkownik został znaleziony i dodany.
-  /// Jeśli email nie istnieje w bazie — zwraca `false` (brak efektów).
-  Future<bool> sharePet(String petId, String email) async {
-    final petDoc = await _collection.doc(petId).get();
-    if (!petDoc.exists) return false;
+  /// Kończy się zawsze bez błędu — nie ujawnia czy email istnieje w bazie.
+  Future<void> sharePet(String petId, String email) async {
+    final ownerIds = await _assertOwner(petId);
 
+    final petDoc = await _collection.doc(petId).get();
     final petData = petDoc.data()!;
     final petName = petData['name'] as String? ?? '';
 
-    // Szukaj użytkownika po emailu
+    // Szukaj użytkownika po emailu — brak wyniku kończy operację bez efektu
+    // i bez informacji zwrotnej, żeby nie ujawniać czy email jest w systemie.
     final userQuery = await _firestore
         .collection(AppConstants.usersCollection)
         .where('email', isEqualTo: email.trim().toLowerCase())
         .limit(1)
         .get();
 
-    if (userQuery.docs.isEmpty) return false;
+    if (userQuery.docs.isEmpty) return;
 
     final targetUid = userQuery.docs.first.id;
 
     // Nie dodawaj samego siebie ponownie
-    final ownerIds =
-        (petData['ownerIds'] as List<dynamic>?)?.cast<String>() ?? [];
-    if (ownerIds.contains(targetUid)) return true;
+    if (ownerIds.contains(targetUid)) return;
 
     // Dodaj współwłaściciela
     await _collection.doc(petId).update({
@@ -195,8 +208,6 @@ class PetRepository {
       'read': false,
       'createdAt': FieldValue.serverTimestamp(),
     });
-
-    return true;
   }
 
   /// Oznacza powiadomienie jako przeczytane.

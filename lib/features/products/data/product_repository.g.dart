@@ -6,11 +6,12 @@ part of 'product_repository.dart';
 // RiverpodGenerator
 // **************************************************************************
 
-String _$productRepositoryHash() => r'b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3';
+String _$productRepositoryHash() => r'b2e9fb92ca27d6a0b83501fe39d18eed7cdf364e';
 
 /// See also [productRepository].
 @ProviderFor(productRepository)
-final productRepositoryProvider = AutoDisposeProvider<ProductRepository>.internal(
+final productRepositoryProvider =
+    AutoDisposeProvider<ProductRepository>.internal(
   productRepository,
   name: r'productRepositoryProvider',
   debugGetCreateSourceHash: const bool.fromEnvironment('dart.vm.product')
