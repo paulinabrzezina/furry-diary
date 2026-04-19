@@ -41,10 +41,10 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
 
     _loaderController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 8000),
+      duration: const Duration(milliseconds: 5000),
     )..forward();
 
-    _progress = Tween<double>(begin: 0.0, end: 0.88).animate(
+    _progress = Tween<double>(begin: 0.0, end: 0.99).animate(
       CurvedAnimation(
         parent: _loaderController,
         curve: Curves.easeOut,
@@ -65,7 +65,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     for (final pet in pets) {
       final url = pet.photoUrl as String?;
       if (url != null && url.isNotEmpty) {
-        precacheImage(CachedNetworkImageProvider(url), context);
+        precacheImage(CachedNetworkImageProvider(url, cacheKey: 'pet_${pet.id}'), context);
       }
     }
   }

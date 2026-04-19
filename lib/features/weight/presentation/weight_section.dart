@@ -29,31 +29,49 @@ class WeightTabContent extends ConsumerWidget {
     final l10n = AppLocalizations.of(context);
     final entries = ref.watch(weightProvider(petId)).valueOrNull ?? [];
 
-    if (entries.isEmpty) {
-      return Center(
-        child: Text(
-          l10n.weightEmpty,
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: Theme.of(context).colorScheme.outline,
+    final bottomPadding = MediaQuery.of(context).padding.bottom + 24;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 16, 16, bottomPadding),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (entries.isEmpty)
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 200),
+              child: Center(
+                child: Text(
+                  l10n.weightEmpty,
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: Theme.of(context).colorScheme.outline,
+                      ),
+                ),
               ),
-        ),
-      );
-    }
-
-    return ListView(
-      key: const PageStorageKey('weight'),
-      padding: const EdgeInsets.all(16),
-      children: [
-        if (entries.length >= 2) ...[
-          _WeightChart(entries: entries),
+            )
+          else ...[
+            if (entries.length >= 2) ...[
+              _WeightChart(entries: entries),
+              const SizedBox(height: 12),
+            ],
+            _WeightList(
+              entries: entries.reversed.toList(),
+              onDelete: (id) =>
+                  ref.read(weightRepositoryProvider).deleteWeight(id),
+            ),
+          ],
           const SizedBox(height: 12),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: FractionallySizedBox(
+              widthFactor: 0.5,
+              child: GradientButton(
+                onPressed: () => showAddWeightSheet(context, petId),
+                child: Text(l10n.weightAddButton),
+              ),
+            ),
+          ),
         ],
-        _WeightList(
-          entries: entries.reversed.toList(),
-          onDelete: (id) =>
-              ref.read(weightRepositoryProvider).deleteWeight(id),
-        ),
-      ],
+      ),
     );
   }
 }
@@ -147,25 +165,56 @@ class WeightSection extends ConsumerWidget {
 
 // ── Wykres ────────────────────────────────────────────────────────────────────
 
-class _WeightChart extends StatelessWidget {
+class _WeightChart extends StatefulWidget {
   const _WeightChart({required this.entries});
 
   final List<WeightEntry> entries;
 
   @override
+  State<_WeightChart> createState() => _WeightChartState();
+}
+
+class _WeightChartState extends State<_WeightChart> {
+  late List<FlSpot> _spots;
+  late double _minY;
+  late double _maxY;
+  late double _padding;
+
+  @override
+  void initState() {
+    super.initState();
+    _compute(widget.entries);
+  }
+
+  @override
+  void didUpdateWidget(_WeightChart old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.entries, widget.entries)) _compute(widget.entries);
+  }
+
+  void _compute(List<WeightEntry> entries) {
+    _spots = List.generate(entries.length, (i) {
+      final e = entries[i];
+      return FlSpot(e.date.millisecondsSinceEpoch.toDouble(), e.weight);
+    });
+    var minY = entries[0].weight;
+    var maxY = minY;
+    for (final e in entries) {
+      if (e.weight < minY) minY = e.weight;
+      if (e.weight > maxY) maxY = e.weight;
+    }
+    _minY = minY;
+    _maxY = maxY;
+    _padding = (maxY - minY) < 0.5 ? 0.5 : (maxY - minY) * 0.2;
+  }
+
+  @override
   Widget build(BuildContext context) {
     final color = Theme.of(context).colorScheme.primary;
-    final spots = entries
-        .map((e) => FlSpot(
-              e.date.millisecondsSinceEpoch.toDouble(),
-              e.weight,
-            ))
-        .toList();
-
-    final weights = entries.map((e) => e.weight).toList();
-    final minY = weights.reduce((a, b) => a < b ? a : b);
-    final maxY = weights.reduce((a, b) => a > b ? a : b);
-    final padding = (maxY - minY) < 0.5 ? 0.5 : (maxY - minY) * 0.2;
+    final spots = _spots;
+    final minY = _minY;
+    final maxY = _maxY;
+    final padding = _padding;
 
     return Card(
       child: Padding(
@@ -208,7 +257,7 @@ class _WeightChart extends StatelessWidget {
                   sideTitles: SideTitles(
                     showTitles: true,
                     reservedSize: 28,
-                    interval: _dateInterval(entries),
+                    interval: _dateInterval(widget.entries),
                     getTitlesWidget: (value, meta) {
                       final dt = DateTime.fromMillisecondsSinceEpoch(
                           value.toInt());
@@ -255,16 +304,17 @@ class _WeightChart extends StatelessWidget {
               ],
               lineTouchData: LineTouchData(
                 touchTooltipData: LineTouchTooltipData(
-                  getTooltipItems: (spots) => spots
-                      .map((s) => LineTooltipItem(
-                            '${s.y.toStringAsFixed(2)} kg',
-                            const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 12,
-                            ),
-                          ))
-                      .toList(),
+                  getTooltipItems: (spots) => [
+                    for (final s in spots)
+                      LineTooltipItem(
+                        '${s.y.toStringAsFixed(2)} kg',
+                        const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12,
+                        ),
+                      ),
+                  ],
                 ),
               ),
             ),
@@ -301,9 +351,7 @@ class _WeightList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Column(
-      children: entries
-          .map((e) => _WeightTile(entry: e, onDelete: onDelete))
-          .toList(),
+      children: [for (final e in entries) _WeightTile(entry: e, onDelete: onDelete)],
     );
   }
 }

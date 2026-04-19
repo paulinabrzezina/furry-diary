@@ -47,11 +47,11 @@ class PetsListScreen extends ConsumerWidget {
           }
 
           return GridView.builder(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 80),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 80),
             gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: 2,
               crossAxisSpacing: 6,
-              mainAxisSpacing: 6,
+              mainAxisSpacing: 0,
               childAspectRatio: 0.88,
             ),
             itemCount: pets.length,

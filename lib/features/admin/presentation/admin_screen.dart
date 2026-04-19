@@ -35,7 +35,7 @@ class AdminScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: GradientAppBar(title: Text(l10n.adminTitle)),
-      body: Column(
+      body: SafeArea(top: false, child: Column(
         children: [
           ListTile(
             leading: Icon(Icons.medication_outlined,
@@ -112,7 +112,7 @@ class AdminScreen extends ConsumerWidget {
           ),
           Expanded(child: _usersList(usersAsync)),
         ],
-      ),
+      )),
     );
   }
 

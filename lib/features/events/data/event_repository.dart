@@ -20,12 +20,8 @@ EventRepository eventRepository(EventRepositoryRef ref) =>
     EventRepository(notificationService: ref.watch(notificationServiceProvider));
 
 /// Wspólny provider szablonów — jeden listener Firestore dla całej aplikacji.
-/// keepAlive() gwarantuje, że nie zostanie usunięty przy zmianie ekranu.
-final eventTemplatesProvider = StreamProvider.autoDispose<List<PetEvent>>(
-  (ref) {
-    ref.keepAlive();
-    return ref.watch(eventRepositoryProvider).watchTemplates();
-  },
+final eventTemplatesProvider = StreamProvider<List<PetEvent>>(
+  (ref) => ref.watch(eventRepositoryProvider).watchTemplates(),
 );
 
 /// Wirtualne nadchodzące wydarzenia — zakeszowane osobno.

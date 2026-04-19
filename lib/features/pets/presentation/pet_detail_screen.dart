@@ -152,44 +152,18 @@ class _PetDetailScreenState extends ConsumerState<PetDetailScreen>
             body: const Center(child: Icon(Icons.error)),
           );
         }
-        return Scaffold(
-          extendBodyBehindAppBar: true,
-          appBar: AppBar(
-            backgroundColor: Colors.transparent,
-            elevation: 0,
-            iconTheme: const IconThemeData(color: Colors.white),
-            actionsIconTheme: const IconThemeData(color: Colors.white),
-            actions: [
-              Padding(
-                padding: const EdgeInsets.only(right: 4),
-                child: _CircleIconButton(
-                  icon: Icons.person_add_outlined,
-                  onPressed: () => _showShareDialog(context, pet),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.only(right: 4),
-                child: _CircleIconButton(
-                  icon: Icons.edit_outlined,
-                  onPressed: () => context.push(
-                    AppRoutes.petEdit.replaceFirst(':petId', pet.id),
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: _CircleIconButton(
-                  icon: Icons.delete_outlined,
-                  onPressed: () => _confirmDelete(context, pet, l10n),
-                ),
-              ),
-            ],
-          ),
-          body: SafeArea(
-            top: false,
-            child: NestedScrollView(
-              headerSliverBuilder: (ctx, _) => [
-                SliverToBoxAdapter(child: _PetInfoHeader(pet: pet)),
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: SystemUiOverlayStyle.light,
+          child: Scaffold(
+          body: CustomScrollView(
+              slivers: [
+                SliverToBoxAdapter(child: _PetInfoHeader(
+                  pet: pet,
+                  onBack: () => context.pop(),
+                  onShare: () => _showShareDialog(context, pet),
+                  onEdit: () => context.push(AppRoutes.petEdit.replaceFirst(':petId', pet.id)),
+                  onDelete: () => _confirmDelete(context, pet, l10n),
+                )),
                 SliverPersistentHeader(
                   pinned: true,
                   delegate: _StickyTabBarDelegate(
@@ -200,26 +174,18 @@ class _PetDetailScreenState extends ConsumerState<PetDetailScreen>
                         Tab(text: l10n.weightTitle),
                       ],
                     ),
+                    topPadding: 0,
                   ),
                 ),
+                SliverToBoxAdapter(
+                  child: _tabIndex == 0
+                      ? _EventsTab(pet: pet)
+                      : WeightTabContent(petId: pet.id),
+                ),
               ],
-              body: TabBarView(
-                controller: _tabController,
-                children: [
-                  _EventsTab(pet: pet),
-                  WeightTabContent(petId: pet.id),
-                ],
-              ),
             ),
-          ),
           floatingActionButton: GestureDetector(
-            onTap: () {
-              if (_tabIndex == 0) {
-                context.push('${AppRoutes.eventAdd}?petId=${pet.id}');
-              } else {
-                showAddWeightSheet(context, pet.id);
-              }
-            },
+            onTap: () => context.push('${AppRoutes.eventAdd}?petId=${pet.id}'),
             child: Container(
               width: 84,
               height: 84,
@@ -248,7 +214,7 @@ class _PetDetailScreenState extends ConsumerState<PetDetailScreen>
               ),
             ),
           ),
-        );
+        ));
       },
     );
   }
@@ -257,31 +223,51 @@ class _PetDetailScreenState extends ConsumerState<PetDetailScreen>
 // ── Sticky tab bar ────────────────────────────────────────────────────────────
 
 class _StickyTabBarDelegate extends SliverPersistentHeaderDelegate {
-  const _StickyTabBarDelegate(this.tabBar);
+  const _StickyTabBarDelegate(this.tabBar, {required this.topPadding});
   final TabBar tabBar;
+  final double topPadding;
 
   @override
-  double get minExtent => tabBar.preferredSize.height;
+  double get minExtent => tabBar.preferredSize.height + topPadding;
   @override
-  double get maxExtent => tabBar.preferredSize.height;
+  double get maxExtent => tabBar.preferredSize.height + topPadding;
 
   @override
   Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
-    return ColoredBox(
-      color: Theme.of(context).colorScheme.surface,
-      child: tabBar,
+    // When pinned the tab bar overlaps the status bar area.
+    // Switch to dark icons so the clock/battery remain readable on the light surface.
+    // When not pinned the outer AnnotatedRegion.light keeps icons white over the photo.
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: overlapsContent
+          ? SystemUiOverlayStyle.dark
+          : SystemUiOverlayStyle.light,
+      child: ColoredBox(
+        color: Theme.of(context).colorScheme.surface,
+        child: tabBar,
+      ),
     );
   }
 
   @override
-  bool shouldRebuild(_StickyTabBarDelegate oldDelegate) => false;
+  bool shouldRebuild(_StickyTabBarDelegate oldDelegate) =>
+      oldDelegate.topPadding != topPadding;
 }
 
 // ── Pet info header ───────────────────────────────────────────────────────────
 
 class _PetInfoHeader extends ConsumerWidget {
-  const _PetInfoHeader({required this.pet});
+  const _PetInfoHeader({
+    required this.pet,
+    required this.onBack,
+    required this.onShare,
+    required this.onEdit,
+    required this.onDelete,
+  });
   final Pet pet;
+  final VoidCallback onBack;
+  final VoidCallback onShare;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
 
   String _ageLabel(DateTime birthDate, AppLocalizations l10n) {
     final years = AppDateUtils.ageInYears(birthDate);
@@ -340,7 +326,9 @@ class _PetInfoHeader extends ConsumerWidget {
               child: pet.photoUrl != null
                   ? CachedNetworkImage(
                       imageUrl: pet.photoUrl!,
+                      cacheKey: 'pet_${pet.id}',
                       fit: BoxFit.cover,
+                      filterQuality: FilterQuality.medium,
                     )
                   : DecoratedBox(
                       decoration: BoxDecoration(
@@ -379,6 +367,25 @@ class _PetInfoHeader extends ConsumerWidget {
                   color: Theme.of(context).colorScheme.surface,
                   borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
                 ),
+              ),
+            ),
+            Positioned(
+              top: MediaQuery.of(context).padding.top + 8,
+              left: 8,
+              child: _CircleIconButton(icon: Icons.arrow_back, onPressed: onBack),
+            ),
+            Positioned(
+              top: MediaQuery.of(context).padding.top + 8,
+              right: 8,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _CircleIconButton(icon: Icons.person_add_outlined, onPressed: onShare),
+                  const SizedBox(width: 4),
+                  _CircleIconButton(icon: Icons.edit_outlined, onPressed: onEdit),
+                  const SizedBox(width: 4),
+                  _CircleIconButton(icon: Icons.delete_outlined, onPressed: onDelete),
+                ],
               ),
             ),
           ],
@@ -451,26 +458,29 @@ class _EventsTab extends ConsumerStatefulWidget {
 class _EventsTabState extends ConsumerState<_EventsTab> {
   EventType? _filter;
 
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    final locale = ref.watch(localeProvider).languageCode;
-    final eventsAsync = ref.watch(petEventsProvider(widget.pet.id));
+  List<PetEvent> _cachedAllEvents = const [];
+  EventType? _cachedFilter;
+  List<EventType> _presentTypes = const [];
+  List<PetEvent> _upcoming = const [];
+  List<PetEvent> _past = const [];
+  List<PetEvent> _filtered = const [];
+
+  void _recompute(List<PetEvent> allEvents, EventType? filter) {
+    _cachedAllEvents = allEvents;
+    _cachedFilter = filter;
     final now = DateTime.now();
 
-    final allEvents = eventsAsync.valueOrNull ?? [];
-
-    final presentTypes = EventType.values
+    _presentTypes = EventType.values
         .where((t) => allEvents.any((e) => e.type == t))
         .toList();
 
-    final filtered = _filter == null
+    _filtered = filter == null
         ? allEvents
-        : allEvents.where((e) => e.type == _filter).toList();
+        : allEvents.where((e) => e.type == filter).toList();
 
     final upcoming = <PetEvent>[];
     final past = <PetEvent>[];
-    for (final e in filtered) {
+    for (final e in _filtered) {
       if (e.isTemplate || (!e.isDone && e.dateTime.isAfter(now))) {
         upcoming.add(e);
       } else {
@@ -478,71 +488,96 @@ class _EventsTabState extends ConsumerState<_EventsTab> {
       }
     }
     past.sort((a, b) => b.dateTime.compareTo(a.dateTime));
+    _upcoming = upcoming;
+    _past = past;
+  }
 
-    return ListView(
-      key: const PageStorageKey('events'),
-      padding: const EdgeInsets.all(16),
-      children: [
-        // Chipy filtrowania
-        if (allEvents.isNotEmpty && presentTypes.length > 1) ...[
-          const SizedBox(height: 4),
-          Wrap(
-            spacing: 6,
-            runSpacing: 4,
-            children: [
-              _TypeChip(
-                label: l10n.commonAll,
-                color: Theme.of(context).colorScheme.outline,
-                selected: _filter == null,
-                onTap: () => setState(() => _filter = null),
-              ),
-              ...presentTypes.map((type) => _TypeChip(
-                    label: type.label(l10n),
-                    color: _eventTypeColor(type, context),
-                    selected: _filter == type,
-                    onTap: () => setState(
-                        () => _filter = _filter == type ? null : type),
-                  )),
-            ],
-          ),
-          const SizedBox(height: 12),
-        ],
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final locale = ref.watch(localeProvider).languageCode;
+    final eventsAsync = ref.watch(petEventsProvider(widget.pet.id));
 
-        // Zaplanowane wydarzenia
-        if (upcoming.isNotEmpty) ...[
-          _SectionHeader(
-            icon: Icons.event_outlined,
-            title: l10n.eventsUpcoming,
-            color: Theme.of(context).colorScheme.primary,
-          ),
-          const SizedBox(height: 8),
-          ...upcoming.map((e) => AppEventTile(event: e, showPhoto: false)),
-          const SizedBox(height: 20),
-        ],
+    final allEvents = eventsAsync.valueOrNull ?? const [];
 
-        // Przeszłe / wykonane
-        if (past.isNotEmpty) ...[
-          _SectionHeader(
-            icon: Icons.history,
-            title: l10n.eventsPast,
-            color: Theme.of(context).colorScheme.outline,
-          ),
-          const SizedBox(height: 8),
-          ...past.map((e) => AppEventTile(event: e, showPhoto: false, muted: true)),
-        ],
+    if (!identical(_cachedAllEvents, allEvents) || _cachedFilter != _filter) {
+      _recompute(allEvents, _filter);
+    }
 
-        if (filtered.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            child: Text(
-              l10n.eventsEmpty,
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.outline,
-                  ),
+    final presentTypes = _presentTypes;
+    final upcoming = _upcoming;
+    final past = _past;
+    final filtered = _filtered;
+
+    final bottomPadding = MediaQuery.of(context).padding.bottom + 100;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 16, 16, bottomPadding),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Chipy filtrowania
+          if (allEvents.isNotEmpty && presentTypes.length > 1) ...[
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                _TypeChip(
+                  label: l10n.commonAll,
+                  color: Theme.of(context).colorScheme.outline,
+                  selected: _filter == null,
+                  onTap: () => setState(() => _filter = null),
+                ),
+                ...presentTypes.map((type) => _TypeChip(
+                      label: type.label(l10n),
+                      color: _eventTypeColor(type, context),
+                      selected: _filter == type,
+                      onTap: () => setState(
+                          () => _filter = _filter == type ? null : type),
+                    )),
+              ],
             ),
-          ),
-      ],
+            const SizedBox(height: 12),
+          ],
+
+          // Zaplanowane wydarzenia
+          if (upcoming.isNotEmpty) ...[
+            _SectionHeader(
+              icon: Icons.event_outlined,
+              title: l10n.eventsUpcoming,
+              color: Theme.of(context).colorScheme.primary,
+            ),
+            const SizedBox(height: 8),
+            ...upcoming.map((e) => AppEventTile(event: e, showPhoto: false)),
+            const SizedBox(height: 20),
+          ],
+
+          // Przeszłe / wykonane
+          if (past.isNotEmpty) ...[
+            _SectionHeader(
+              icon: Icons.history,
+              title: l10n.eventsPast,
+              color: Theme.of(context).colorScheme.outline,
+            ),
+            const SizedBox(height: 8),
+            ...past.map((e) => AppEventTile(event: e, showPhoto: false, muted: true)),
+          ],
+
+          if (filtered.isEmpty)
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 200),
+              child: Center(
+                child: Text(
+                  l10n.eventsEmpty,
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: Theme.of(context).colorScheme.outline,
+                      ),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

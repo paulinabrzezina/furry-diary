@@ -196,7 +196,9 @@ class _PetAvatar extends StatelessWidget {
     } else if (pet?.photoUrl != null) {
       inner = CachedNetworkImage(
         imageUrl: pet!.photoUrl!,
+        cacheKey: 'pet_${pet!.id}',
         fit: BoxFit.cover,
+        filterQuality: FilterQuality.medium,
       );
     } else {
       final svgAsset = pet?.species.svgAsset;

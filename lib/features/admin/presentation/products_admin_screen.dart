@@ -61,9 +61,12 @@ class _ProductsAdminScreenState extends ConsumerState<ProductsAdminScreen>
           tabs: _types.map((t) => Tab(text: t.label(l10n))).toList(),
         ),
       ),
-      body: TabBarView(
-        controller: _tabs,
-        children: _types.map((t) => _ProductList(type: t)).toList(),
+      body: SafeArea(
+        top: false,
+        child: TabBarView(
+          controller: _tabs,
+          children: _types.map((t) => _ProductList(type: t)).toList(),
+        ),
       ),
       floatingActionButton: FloatingActionButton(
         onPressed: () {

@@ -46,7 +46,7 @@ class HomeScreen extends ConsumerWidget {
 
           final upcoming = upcomingAsync.valueOrNull ?? [];
           return ListView(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
             children: [
               if (upcoming.isNotEmpty) ...[
                 _SectionHeader(
@@ -69,8 +69,8 @@ class HomeScreen extends ConsumerWidget {
                 gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: 3,
                   crossAxisSpacing: 6,
-                  mainAxisSpacing: 6,
-                  childAspectRatio: 0.82,
+                  mainAxisSpacing: 0,
+                  childAspectRatio: 0.86,
                 ),
                 itemCount: pets.length,
                 itemBuilder: (_, i) => PolaroidPetCard(pet: pets[i], iconSize: 48),

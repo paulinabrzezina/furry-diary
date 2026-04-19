@@ -167,6 +167,8 @@ class _EventsForDay extends ConsumerWidget {
               return ListView.builder(
                 padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
                 itemCount: list.length,
+                cacheExtent: 400,
+                prototypeItem: AppEventTile(event: list.first),
                 itemBuilder: (_, i) => AppEventTile(event: list[i]),
               );
             },
