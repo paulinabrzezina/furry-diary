@@ -25,10 +25,10 @@ final eventTemplatesProvider = StreamProvider<List<PetEvent>>(
 );
 
 /// Wirtualne nadchodzące wydarzenia — zakeszowane osobno.
-/// Przeliczane tylko gdy zmienią się szablony, nie przy każdej emisji streamu.
+/// Okno 14 dni — zgodne z wymaganiami home page.
 final _virtualUpcomingEventsProvider = Provider<List<PetEvent>>((ref) {
   final now = DateTime.now();
-  final horizon = now.add(const Duration(days: 30));
+  final horizon = now.add(const Duration(days: 14));
   final templates = ref.watch(eventTemplatesProvider).valueOrNull ?? [];
   return generateVirtualEvents(
     templates: templates,
@@ -119,12 +119,14 @@ class EventRepository implements IEventRepository {
         return list;
       });
 
-  /// Nadchodzące zwykłe wydarzenia (bez szablonów).
-  /// Łączenie z wirtualnymi odbywa się w [_upcomingProvider] przez ref.watch.
+  /// Nadchodzące zwykłe wydarzenia w oknie 14 dni (bez szablonów, bez ukończonych).
+  /// Łączenie z wirtualnymi odbywa się w [upcomingEventsProvider] przez ref.watch.
   Stream<List<PetEvent>> watchUpcomingEvents() {
     final now = DateTime.now();
+    final horizon = now.add(const Duration(days: 14));
     return _collection
         .where('dateTime', isGreaterThanOrEqualTo: Timestamp.fromDate(now))
+        .where('dateTime', isLessThanOrEqualTo: Timestamp.fromDate(horizon))
         .orderBy('dateTime')
         .limit(50)
         .snapshots()
@@ -211,14 +213,29 @@ class EventRepository implements IEventRepository {
     final isTemplate =
         recurrence != null && recurrence.type == RecurrenceType.fixed;
 
-    final notificationId = isTemplate
-        ? null
-        : await _scheduleReminder(
-            id: id,
-            title: title,
-            dateTime: dateTime,
-            reminderMinutes: reminderMinutes,
-          );
+    int? notificationId;
+    if (isTemplate) {
+      // Powiadomienie dla szablonu → planuj na pierwsze nadchodzące wystąpienie
+      final firstOccurrence = recurrence!.nextOccurrenceFrom(
+        templateDateTime: dateTime,
+        from: dateTime.isAfter(DateTime.now()) ? dateTime : DateTime.now(),
+      );
+      if (firstOccurrence != null) {
+        notificationId = await _scheduleReminder(
+          id: id,
+          title: title,
+          dateTime: firstOccurrence,
+          reminderMinutes: reminderMinutes,
+        );
+      }
+    } else {
+      notificationId = await _scheduleReminder(
+        id: id,
+        title: title,
+        dateTime: dateTime,
+        reminderMinutes: reminderMinutes,
+      );
+    }
 
     final event = PetEvent(
       id: id,
@@ -241,27 +258,55 @@ class EventRepository implements IEventRepository {
   }
 
   Future<void> updateEvent(PetEvent event) async {
-    if (event.notificationId != null) {
-      await notificationService
-          .cancelNotification(event.notificationId!);
+    // Przelicz isTemplate na podstawie nowej konfiguracji powtarzania
+    final rec = event.recurrence;
+    final shouldBeTemplate = rec != null && rec.type == RecurrenceType.fixed;
+    var updated = event.copyWith(isTemplate: shouldBeTemplate);
+
+    // Zmiana fixed → inne: wyczyść dane serii (wyjątki, ukończenia)
+    if (event.isTemplate && !shouldBeTemplate) {
+      updated = updated.copyWith(
+        recurrenceExceptions: [],
+        recurrenceCompletions: [],
+      );
     }
 
-    final notificationId = event.isTemplate
-        ? null
-        : await _scheduleReminder(
-            id: event.id,
-            title: event.title,
-            dateTime: event.dateTime,
-            reminderMinutes: event.reminderMinutes,
-          );
+    if (updated.notificationId != null) {
+      await notificationService.cancelNotification(updated.notificationId!);
+    }
+
+    int? notificationId;
+    if (shouldBeTemplate && rec != null) {
+      final nextDate = rec.nextOccurrenceFrom(
+        templateDateTime: updated.dateTime,
+        from: DateTime.now(),
+        exceptions: updated.recurrenceExceptions,
+      );
+      if (nextDate != null) {
+        notificationId = await _scheduleReminder(
+          id: event.id,
+          title: updated.title,
+          dateTime: nextDate,
+          reminderMinutes: updated.reminderMinutes,
+        );
+      }
+    } else {
+      notificationId = await _scheduleReminder(
+        id: event.id,
+        title: updated.title,
+        dateTime: updated.dateTime,
+        reminderMinutes: updated.reminderMinutes,
+      );
+    }
 
     await _collection
         .doc(event.id)
-        .update(event.copyWith(notificationId: notificationId).toFirestore());
+        .update(updated.copyWith(notificationId: notificationId).toFirestore());
   }
 
   /// Oznacza wydarzenie jako wykonane.
-  /// Dla wirtualnych wystąpień (z szablonu) — dodaje datę do recurrenceCompletions.
+  /// Dla wirtualnych wystąpień (z szablonu) — dodaje datę do recurrenceCompletions
+  /// i przekłada powiadomienie na następne wystąpienie.
   /// Dla zwykłych wydarzeń afterDone — tworzy kolejne wystąpienie.
   Future<void> markAsDone(PetEvent event) async {
     if (event.isVirtual) {
@@ -269,6 +314,8 @@ class EventRepository implements IEventRepository {
       await _collection.doc(event.templateId!).update({
         'recurrenceCompletions': FieldValue.arrayUnion([key]),
       });
+      await _rescheduleTemplateNotification(
+          event.templateId!, event.dateTime, event.recurrenceExceptions);
       return;
     }
 
@@ -341,6 +388,40 @@ class EventRepository implements IEventRepository {
           .cancelNotification(event.notificationId!);
     }
     await _collection.doc(event.id).delete();
+  }
+
+  /// Przesuwa powiadomienie szablonu na następne wystąpienie po [completedDate].
+  Future<void> _rescheduleTemplateNotification(
+      String templateId, DateTime completedDate, List<String> exceptions) async {
+    final doc = await _collection.doc(templateId).get();
+    if (!doc.exists) return;
+    final tmpl = PetEvent.fromFirestore(doc);
+    if (tmpl.reminderMinutes == null || tmpl.recurrence == null) return;
+
+    if (tmpl.notificationId != null) {
+      await notificationService.cancelNotification(tmpl.notificationId!);
+    }
+
+    final allExceptions = [
+      ...exceptions,
+      ...tmpl.recurrenceCompletions,
+    ];
+    final nextDate = tmpl.recurrence!.nextOccurrenceFrom(
+      templateDateTime: tmpl.dateTime,
+      from: completedDate.add(const Duration(microseconds: 1)),
+      exceptions: allExceptions,
+    );
+
+    final newId = nextDate != null
+        ? await _scheduleReminder(
+            id: templateId,
+            title: tmpl.title,
+            dateTime: nextDate,
+            reminderMinutes: tmpl.reminderMinutes,
+          )
+        : null;
+
+    await _collection.doc(templateId).update({'notificationId': newId});
   }
 
   Future<int?> _scheduleReminder({

@@ -11,8 +11,10 @@ final eventPetProvider =
         ref.watch(petRepositoryProvider).watchPet(petId));
 
 /// Wydarzenie po ID (do widoku szczegółów).
+/// Bez autoDispose — musi żyć przez cały czas gdy szczegóły są na stosie,
+/// w tym gdy ekran edycji jest na wierzchu (inaczej straci dane ze streamu).
 final eventByIdProvider =
-    StreamProvider.autoDispose.family<PetEvent?, String>((ref, eventId) =>
+    StreamProvider.family<PetEvent?, String>((ref, eventId) =>
         ref.watch(eventRepositoryProvider).watchEvent(eventId));
 
 /// Lista zwierząt do formularza wydarzenia.

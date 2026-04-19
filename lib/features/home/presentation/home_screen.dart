@@ -69,7 +69,7 @@ class HomeScreen extends ConsumerWidget {
                 gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: 3,
                   crossAxisSpacing: 6,
-                  mainAxisSpacing: 0,
+                  mainAxisSpacing: 3,
                   childAspectRatio: 0.86,
                 ),
                 itemCount: pets.length,
@@ -109,4 +109,3 @@ class _SectionHeader extends StatelessWidget {
     );
   }
 }
-

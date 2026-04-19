@@ -19,6 +19,8 @@ class MainShell extends ConsumerStatefulWidget {
 }
 
 class _MainShellState extends ConsumerState<MainShell> {
+  final Set<String> _shownDocIds = {};
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
@@ -30,6 +32,9 @@ class _MainShellState extends ConsumerState<MainShell> {
         next.whenData((notifications) {
           for (final n in notifications) {
             final docId = n['_docId'] as String;
+            if (_shownDocIds.contains(docId)) continue;
+            _shownDocIds.add(docId);
+
             final petName = n['petName'] as String? ?? '';
             final fromEmail = n['fromEmail'] as String? ?? '';
 
@@ -56,10 +61,16 @@ class _MainShellState extends ConsumerState<MainShell> {
 
     void onAdd() {
       final date = calendarDate ?? (isCalendar ? DateTime.now() : null);
-      final uri = date != null
-          ? '${AppRoutes.eventAdd}?date=${date.toIso8601String()}'
-          : AppRoutes.eventAdd;
-      context.push(uri);
+      final petId = _petIdFromLocation(location);
+
+      final params = <String, String>{
+        if (date != null) 'date': date.toIso8601String(),
+        if (petId != null) 'petId': petId,
+      };
+      final query = params.isEmpty
+          ? ''
+          : '?${params.entries.map((e) => '${e.key}=${Uri.encodeComponent(e.value)}').join('&')}';
+      context.push('${AppRoutes.eventAdd}$query');
     }
 
     return Scaffold(
@@ -75,9 +86,18 @@ class _MainShellState extends ConsumerState<MainShell> {
 
   int _indexFromLocation(String location) {
     if (location.startsWith(AppRoutes.petsList)) return 1;
+    if (location.startsWith('/pets/')) return 1;
     if (location.startsWith(AppRoutes.calendar)) return 2;
     if (location.startsWith(AppRoutes.settings)) return 3;
     return 0;
+  }
+
+  /// Wyciąga petId z URL /pets/:petId — zwraca null poza widokiem zwierzaka.
+  String? _petIdFromLocation(String location) {
+    if (!location.startsWith('/pets/')) return null;
+    final segment = location.substring('/pets/'.length).split('/').first;
+    if (segment.isEmpty || segment == 'add') return null;
+    return segment;
   }
 
   void _onTap(BuildContext context, int index) {

@@ -32,6 +32,41 @@ class EventDetailScreen extends ConsumerStatefulWidget {
 class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
   bool _deleting = false;
 
+  Future<void> _showTemplateActions(PetEvent e) async {
+    final l10n = AppLocalizations.of(context);
+    final repo = ref.read(eventRepositoryProvider);
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: Text(l10n.eventEditSeries),
+              onTap: () {
+                Navigator.pop(ctx);
+                context.push(
+                  AppRoutes.eventEdit.replaceFirst(':eventId', e.id),
+                  extra: e,
+                );
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_forever_outlined),
+              title: Text(l10n.eventDeleteSeries),
+              onTap: () async {
+                Navigator.pop(ctx);
+                await repo.deleteSeries(e.id);
+                if (context.mounted) context.pop();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _showVirtualActions(PetEvent e) async {
     final l10n = AppLocalizations.of(context);
     final repo = ref.read(eventRepositoryProvider);
@@ -73,8 +108,11 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
               title: Text(l10n.eventEditSeries),
               onTap: () {
                 Navigator.pop(ctx);
+                // Przekaż załadowany szablon jako extra, żeby formularz miał dane
+                final template = ref.read(eventByIdProvider(e.templateId!)).valueOrNull;
                 context.push(
                   AppRoutes.eventEdit.replaceFirst(':eventId', e.templateId!),
+                  extra: template,
                 );
               },
             ),
@@ -112,35 +150,59 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final resolvedEvent =
-        ref.watch(eventByIdProvider(widget.eventId)).valueOrNull ??
-            widget.event;
+    // eventByIdProvider zawsze wskazuje na dokument Firestore po widget.eventId.
+    // Dla wirtualnych wystąpień widget.eventId = templateId → loadedEvent to szablon.
+    final loadedEvent = ref.watch(eventByIdProvider(widget.eventId)).valueOrNull;
 
-    if (resolvedEvent == null) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    final PetEvent? resolved;
+    if (widget.event?.isVirtual == true && loadedEvent != null) {
+      // Wirtualne wystąpienie: scal aktualne dane szablonu z zamrożoną datą/isDone wystąpienia.
+      // Dzięki temu zmiany serii (np. usunięcie powtarzania) natychmiast widać.
+      resolved = loadedEvent.copyWith(
+        dateTime: widget.event!.dateTime,
+        isDone: widget.event!.isDone,
+        templateId: widget.event!.templateId,
+        isTemplate: false,
+      );
+    } else if (widget.event?.isVirtual == true) {
+      resolved = widget.event;
+    } else {
+      resolved = loadedEvent ?? widget.event;
     }
 
+    if (resolved == null) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    // Osobna zmienna non-nullable — Dart nie zawęża typów w domknięciach dla zmiennych
+    // przypisywanych w wielu gałęziach if/else.
+    final e = resolved;
+
     final l10n = AppLocalizations.of(context);
-    final pet = resolvedEvent.petId != null
-        ? ref.watch(eventPetProvider(resolvedEvent.petId!)).valueOrNull
+    final pet = e.petId != null
+        ? ref.watch(eventPetProvider(e.petId!)).valueOrNull
         : null;
     final repo = ref.read(eventRepositoryProvider);
 
     return Scaffold(
       appBar: GradientAppBar(
-        title: Text(resolvedEvent.title),
+        title: Text(e.title),
         actions: [
-          if (resolvedEvent.isVirtual)
+          if (e.isVirtual)
             IconButton(
               icon: const Icon(Icons.more_vert),
-              onPressed: () => _showVirtualActions(resolvedEvent),
+              onPressed: () => _showVirtualActions(e),
+            )
+          else if (e.isTemplate)
+            IconButton(
+              icon: const Icon(Icons.more_vert),
+              onPressed: () => _showTemplateActions(e),
             )
           else ...[
             IconButton(
               icon: const Icon(Icons.edit_outlined),
               onPressed: () => context.push(
-                AppRoutes.eventEdit.replaceFirst(':eventId', resolvedEvent.id),
-                extra: resolvedEvent,
+                AppRoutes.eventEdit.replaceFirst(':eventId', e.id),
+                extra: e,
               ),
             ),
             IconButton(
@@ -151,7 +213,7 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
                       child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                     )
                   : const Icon(Icons.delete_outlined),
-              onPressed: _deleting ? null : () => _confirmDelete(resolvedEvent),
+              onPressed: _deleting ? null : () => _confirmDelete(e),
             ),
           ],
         ],
@@ -192,7 +254,7 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
                     child: Align(
                       alignment: Alignment.centerLeft,
                       child: Text(
-                        resolvedEvent.title,
+                        e.title,
                         style: Theme.of(context).textTheme.titleMedium?.copyWith(
                               fontWeight: FontWeight.bold,
                             ),
@@ -214,9 +276,9 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
                       children: [
                         // Typ wydarzenia — pierwsza pozycja
                         _DetailRow(
-                          icon: Icon(resolvedEvent.type.icon, size: 18, color: resolvedEvent.type.color),
+                          icon: Icon(e.type.icon, size: 18, color: e.type.color),
                           child: Text(
-                            resolvedEvent.type.label(l10n),
+                            e.type.label(l10n),
                             style: Theme.of(context).textTheme.bodyMedium,
                           ),
                         ),
@@ -225,53 +287,53 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
                         _DetailRow(
                           icon: const Icon(Icons.calendar_today_outlined, size: 18, color: Color(0xFF7925B8)),
                           child: Text(
-                            '${AppDateUtils.formatDate(resolvedEvent.dateTime)}'
-                            '  ·  ${AppDateUtils.formatTime(resolvedEvent.dateTime)}',
+                            '${AppDateUtils.formatDate(e.dateTime)}'
+                            '  ·  ${AppDateUtils.formatTime(e.dateTime)}',
                             style: Theme.of(context).textTheme.bodyMedium,
                           ),
                         ),
 
                         // Preparat
-                        if (resolvedEvent.product != null && resolvedEvent.product!.isNotEmpty)
+                        if (e.product != null && e.product!.isNotEmpty)
                           _DetailRow(
                             icon: const Icon(Icons.medical_services_outlined, size: 18, color: Color(0xFF7925B8)),
-                            child: Text(resolvedEvent.product!,
+                            child: Text(e.product!,
                                 style: Theme.of(context).textTheme.bodyMedium),
                           ),
 
                         // Choroba
-                        if (resolvedEvent.disease != null && resolvedEvent.disease!.isNotEmpty)
+                        if (e.disease != null && e.disease!.isNotEmpty)
                           _DetailRow(
                             icon: const Icon(Icons.sick_outlined, size: 18, color: Color(0xFF7925B8)),
-                            child: Text(resolvedEvent.disease!,
+                            child: Text(e.disease!,
                                 style: Theme.of(context).textTheme.bodyMedium),
                           ),
 
                         // Notatki
-                        if (resolvedEvent.notes != null && resolvedEvent.notes!.isNotEmpty)
+                        if (e.notes != null && e.notes!.isNotEmpty)
                           _DetailRow(
                             icon: const Icon(Icons.notes_outlined, size: 18, color: Color(0xFF7925B8)),
-                            child: Text(resolvedEvent.notes!,
+                            child: Text(e.notes!,
                                 style: Theme.of(context).textTheme.bodyMedium),
                           ),
 
                         // Data wykonania
-                        if (resolvedEvent.isDone && resolvedEvent.doneAt != null)
+                        if (e.isDone && e.doneAt != null)
                           _DetailRow(
                             icon: const Icon(Icons.check_circle_outline, size: 18, color: Color(0xFF7925B8)),
                             child: Text(
-                              '${AppDateUtils.formatDate(resolvedEvent.doneAt!)}'
-                              '  ·  ${AppDateUtils.formatTime(resolvedEvent.doneAt!)}',
+                              '${AppDateUtils.formatDate(e.doneAt!)}'
+                              '  ·  ${AppDateUtils.formatTime(e.doneAt!)}',
                               style: Theme.of(context).textTheme.bodyMedium,
                             ),
                           ),
 
                         // Powtarzanie
-                        if (resolvedEvent.isVirtual)
+                        if (e.recurrence != null)
                           _DetailRow(
                             icon: const Icon(Icons.repeat, size: 18, color: Color(0xFF7925B8)),
                             child: Text(
-                              l10n.eventRecurring,
+                              e.recurrence!.describe(l10n),
                               style: Theme.of(context).textTheme.bodyMedium,
                             ),
                           ),
@@ -284,10 +346,10 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
             const SizedBox(height: 16),
 
             // Przycisk done/undone
-            if (resolvedEvent.isDone)
+            if (e.isDone)
               OutlinedButton.icon(
                 onPressed: () {
-                  repo.markAsUndone(resolvedEvent);
+                  repo.markAsUndone(e);
                   context.pop();
                 },
                 icon: const Icon(Icons.undo),
@@ -302,7 +364,7 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
             else
               GradientButton(
                 onPressed: () {
-                  repo.markAsDone(resolvedEvent);
+                  repo.markAsDone(e);
                   context.pop();
                 },
                 child: Row(

@@ -56,17 +56,6 @@ class _PetDetailScreenState extends ConsumerState<PetDetailScreen>
     super.dispose();
   }
 
-  String _ageLabel(DateTime birthDate, AppLocalizations l10n) {
-    final years = AppDateUtils.ageInYears(birthDate);
-    final totalMonths = AppDateUtils.ageInMonths(birthDate);
-    final remainingMonths = totalMonths - years * 12;
-    if (years >= 1 && remainingMonths > 0) {
-      return '${l10n.petAgeYears(years)} ${l10n.petAgeMonths(remainingMonths)}';
-    }
-    if (years >= 1) return l10n.petAgeYears(years);
-    return l10n.petAgeMonths(totalMonths);
-  }
-
   Future<void> _showShareDialog(BuildContext context, Pet pet) async {
     await showDialog<void>(
       context: context,
@@ -518,24 +507,26 @@ class _EventsTabState extends ConsumerState<_EventsTab> {
           // Chipy filtrowania
           if (allEvents.isNotEmpty && presentTypes.length > 1) ...[
             const SizedBox(height: 4),
-            Wrap(
-              spacing: 6,
-              runSpacing: 4,
-              children: [
-                _TypeChip(
-                  label: l10n.commonAll,
-                  color: Theme.of(context).colorScheme.outline,
-                  selected: _filter == null,
-                  onTap: () => setState(() => _filter = null),
-                ),
-                ...presentTypes.map((type) => _TypeChip(
-                      label: type.label(l10n),
-                      color: _eventTypeColor(type, context),
-                      selected: _filter == type,
-                      onTap: () => setState(
-                          () => _filter = _filter == type ? null : type),
-                    )),
-              ],
+            RepaintBoundary(
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  _TypeChip(
+                    label: l10n.commonAll,
+                    color: Theme.of(context).colorScheme.outline,
+                    selected: _filter == null,
+                    onTap: () => setState(() => _filter = null),
+                  ),
+                  ...presentTypes.map((type) => _TypeChip(
+                        label: type.label(l10n),
+                        color: _eventTypeColor(type, context),
+                        selected: _filter == type,
+                        onTap: () => setState(
+                            () => _filter = _filter == type ? null : type),
+                      )),
+                ],
+              ),
             ),
             const SizedBox(height: 12),
           ],

@@ -15,13 +15,6 @@ enum PetSpecies {
         PetSpecies.hamster => l10n.petSpeciesHamster,
       };
 
-  String get emoji => switch (this) {
-        PetSpecies.cat => '🐱',
-        PetSpecies.dog => '🐶',
-        PetSpecies.rabbit => '🐰',
-        PetSpecies.hamster => '🐹',
-      };
-
   String? get svgAsset => switch (this) {
         PetSpecies.cat => 'assets/images/species/cat.svg',
         PetSpecies.dog => 'assets/images/species/dog.svg',

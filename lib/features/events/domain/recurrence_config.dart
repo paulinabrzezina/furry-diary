@@ -111,6 +111,56 @@ class RecurrenceConfig extends Equatable {
     return result;
   }
 
+  /// Czytelny opis reguły powtarzania, np. "Co 1 dni • do 19.04.2027".
+  String describe(AppLocalizations l10n) {
+    final isPl = l10n.localeName == 'pl';
+    final everyWord = isPl ? 'Co' : 'Every';
+    final untilWord = isPl ? 'do' : 'until';
+    final unitStr = unit.label(l10n);
+
+    String result;
+    if (type == RecurrenceType.afterDone) {
+      result = '${l10n.recurrenceAfterDone}: $everyWord $interval $unitStr';
+    } else {
+      result = '$everyWord $interval $unitStr';
+    }
+
+    if (endDate != null) {
+      final d = endDate!;
+      final dateStr =
+          '${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')}.${d.year}';
+      result = '$result  •  $untilWord $dateStr';
+    }
+
+    return result;
+  }
+
+  /// Najbliższe wystąpienie serii >= [from], z pominięciem wyjątków.
+  /// Zwraca null gdy seria skończyła się przed [from].
+  DateTime? nextOccurrenceFrom({
+    required DateTime templateDateTime,
+    required DateTime from,
+    List<String> exceptions = const [],
+  }) {
+    final periodDays = switch (unit) {
+      RecurrenceUnit.hours => (interval / 24).ceil() + 1,
+      RecurrenceUnit.days => interval + 1,
+      RecurrenceUnit.weeks => interval * 7 + 7,
+      RecurrenceUnit.months => interval * 32 + 32,
+      RecurrenceUnit.years => interval * 366 + 366,
+    };
+    final to = (endDate != null && endDate!.isBefore(from.add(Duration(days: periodDays * 10))))
+        ? endDate!
+        : from.add(Duration(days: periodDays * 10));
+    final dates = generateOccurrencesForRange(
+      templateDateTime: templateDateTime,
+      from: from,
+      to: to,
+      exceptions: exceptions,
+    );
+    return dates.isNotEmpty ? dates.first : null;
+  }
+
   Map<String, dynamic> toMap() => {
         'type': type.name,
         'interval': interval,

@@ -11,9 +11,60 @@ final petDetailProvider =
         ref.watch(petRepositoryProvider).watchPet(petId));
 
 /// Wydarzenia przypisane do zwierzaka.
+///
+/// Dla serii fixed (szablony): generuje wirtualne wykonane wystąpienia
+/// z recurrenceCompletions + dokładnie 1 następne zaplanowane.
+/// Dla afterDone i pojedynczych: zwraca dokumenty Firestore bezpośrednio.
 final petEventsProvider =
-    StreamProvider.autoDispose.family<List<PetEvent>, String>((ref, petId) =>
-        ref.watch(eventRepositoryProvider).watchEventsForPet(petId));
+    StreamProvider.autoDispose.family<List<PetEvent>, String>((ref, petId) {
+  final allTemplates = ref.watch(eventTemplatesProvider).valueOrNull ?? [];
+  final petTemplates = allTemplates.where((t) => t.petId == petId).toList();
+  final now = DateTime.now();
+
+  final virtual = <PetEvent>[];
+  for (final tmpl in petTemplates) {
+    final rec = tmpl.recurrence;
+    if (rec == null) continue;
+
+    // Historia: wirtualne wystąpienia oznaczone jako wykonane
+    for (final key in tmpl.recurrenceCompletions) {
+      final dt = _parseDateKey(key, tmpl.dateTime);
+      virtual.add(tmpl.copyWith(
+        dateTime: dt,
+        isDone: true,
+        templateId: tmpl.id,
+        isTemplate: false,
+      ));
+    }
+
+    // 1 następne zaplanowane wystąpienie (pomijamy wyjątki i ukończone)
+    final allExceptions = [
+      ...tmpl.recurrenceExceptions,
+      ...tmpl.recurrenceCompletions,
+    ];
+    final next = rec.nextOccurrenceFrom(
+      templateDateTime: tmpl.dateTime,
+      from: now,
+      exceptions: allExceptions,
+    );
+    if (next != null) {
+      virtual.add(tmpl.copyWith(
+        dateTime: next,
+        isDone: false,
+        templateId: tmpl.id,
+        isTemplate: false,
+      ));
+    }
+  }
+
+  return ref.watch(eventRepositoryProvider).watchEventsForPet(petId).map((events) {
+    // Szablony reprezentowane są przez wirtualne wystąpienia — pomijamy surowe dokumenty
+    final regular = events.where((e) => !e.isTemplate).toList();
+    final all = [...regular, ...virtual];
+    all.sort((a, b) => a.dateTime.compareTo(b.dateTime));
+    return all;
+  });
+});
 
 /// Zwierzak do edycji w formularzu.
 final petForEditProvider =
@@ -21,3 +72,12 @@ final petForEditProvider =
   if (petId == null) return Stream.value(null);
   return ref.watch(petRepositoryProvider).watchPet(petId);
 });
+
+/// Konwertuje klucz YYYY-MM-DD + czas szablonu na pełny DateTime.
+DateTime _parseDateKey(String key, DateTime templateTime) {
+  final p = key.split('-');
+  return DateTime(
+    int.parse(p[0]), int.parse(p[1]), int.parse(p[2]),
+    templateTime.hour, templateTime.minute,
+  );
+}

@@ -441,20 +441,15 @@ class _SpeciesPicker extends StatelessWidget {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                species.svgAsset != null
-                    ? SvgPicture.asset(
-                        species.svgAsset!,
-                        width: 56,
-                        height: 56,
-                        colorFilter: ColorFilter.mode(
-                          isSelected ? Colors.white : const Color(0xFFB39DDB),
-                          BlendMode.srcIn,
-                        ),
-                      )
-                    : Text(
-                        species.emoji,
-                        style: const TextStyle(fontSize: 40),
-                      ),
+                SvgPicture.asset(
+                  species.svgAsset!,
+                  width: 56,
+                  height: 56,
+                  colorFilter: ColorFilter.mode(
+                    isSelected ? Colors.white : const Color(0xFFB39DDB),
+                    BlendMode.srcIn,
+                  ),
+                ),
                 const SizedBox(height: 6),
                 Text(
                   species.label(l10n),
