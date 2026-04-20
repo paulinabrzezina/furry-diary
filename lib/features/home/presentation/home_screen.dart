@@ -39,6 +39,11 @@ class HomeScreen extends ConsumerWidget {
                   const SizedBox(height: 16),
                   Text(l10n.petsListEmpty,
                       style: Theme.of(context).textTheme.bodyLarge),
+                  const SizedBox(height: 16),
+                  OutlinedButton(
+                    onPressed: () => context.push(AppRoutes.petAdd),
+                    child: Text(l10n.petAddButton),
+                  ),
                 ],
               ),
             );

@@ -76,6 +76,14 @@ class AuthRepository implements IAuthRepository {
     return credential;
   }
 
+  Future<void> sendEmailVerification() =>
+      _auth.currentUser!.sendEmailVerification();
+
+  Future<bool> reloadAndCheckVerified() async {
+    await _auth.currentUser?.reload();
+    return _auth.currentUser?.emailVerified ?? false;
+  }
+
   /// Logowanie przez Google. Zwraca null jeśli użytkownik anulował.
   Future<UserCredential?> signInWithGoogle() async {
     final googleUser = await GoogleSignIn().signIn();

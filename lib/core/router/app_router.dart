@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../providers/onboarding_provider.dart';
 import '../providers/user_provider.dart';
 import '../utils/date_utils.dart';
 import '../../features/events/data/event_repository.dart';
@@ -11,6 +12,8 @@ import '../../features/pets/data/pet_repository.dart';
 import '../../features/admin/presentation/admin_screen.dart';
 import '../../features/admin/presentation/products_admin_screen.dart';
 import '../../features/auth/presentation/login_screen.dart';
+import '../../features/auth/presentation/verify_email_screen.dart';
+import '../../features/onboarding/presentation/onboarding_screen.dart';
 import '../../features/splash/presentation/splash_screen.dart';
 import '../../features/auth/presentation/register_screen.dart';
 import '../../features/events/domain/event_model.dart';
@@ -32,6 +35,8 @@ abstract final class AppRoutes {
   static const home = '/home';
   static const login = '/login';
   static const register = '/register';
+  static const onboarding = '/onboarding';
+  static const verifyEmail = '/verify-email';
   static const petsList = '/pets';
   static const petAdd = '/pets/add';
   static const petDetail = '/pets/:petId';
@@ -84,6 +89,7 @@ class _RouterNotifier extends ChangeNotifier {
       if (prev != next) notifyListeners();
     });
     ref.listen(currentUserProfileProvider, (_, __) => notifyListeners());
+    ref.listen(onboardingDoneProvider, (_, __) => notifyListeners());
   }
 }
 
@@ -106,9 +112,34 @@ GoRouter appRouter(AppRouterRef ref) {
       final isAuthRoute = state.matchedLocation == AppRoutes.login ||
           state.matchedLocation == AppRoutes.register;
 
-      if (isSplash) return isLoggedIn ? AppRoutes.home : AppRoutes.login;
+      final onboardingDone = ref.read(onboardingDoneProvider).valueOrNull ?? true;
+      final isOnboardingRoute = state.matchedLocation == AppRoutes.onboarding;
+      final isVerifyRoute = state.matchedLocation == AppRoutes.verifyEmail;
+
+      // Weryfikacja e-mail: sprawdzamy bezpośrednio currentUser (świeże po reload()),
+      // a nie wartość ze streamu, żeby poprawnie reagować po user.reload().
+      final currentUser = FirebaseAuth.instance.currentUser;
+      final isEmailProvider =
+          currentUser?.providerData.any((p) => p.providerId == 'password') ?? false;
+      final emailVerified = currentUser?.emailVerified ?? true;
+      final needsVerification = isLoggedIn && isEmailProvider && !emailVerified;
+
+      if (isSplash) {
+        if (!isLoggedIn) return AppRoutes.login;
+        if (needsVerification) return AppRoutes.verifyEmail;
+        return onboardingDone ? AppRoutes.home : AppRoutes.onboarding;
+      }
       if (!isLoggedIn && !isAuthRoute) return AppRoutes.login;
-      if (isLoggedIn && isAuthRoute) return AppRoutes.home;
+      if (isLoggedIn && isAuthRoute) {
+        if (needsVerification) return AppRoutes.verifyEmail;
+        return onboardingDone ? AppRoutes.home : AppRoutes.onboarding;
+      }
+      if (needsVerification && !isVerifyRoute) return AppRoutes.verifyEmail;
+      if (!needsVerification && isVerifyRoute) {
+        return onboardingDone ? AppRoutes.home : AppRoutes.onboarding;
+      }
+      if (isLoggedIn && !onboardingDone && !isOnboardingRoute && !isVerifyRoute) return AppRoutes.onboarding;
+      if (isLoggedIn && onboardingDone && isOnboardingRoute) return AppRoutes.home;
 
       // Trasy admina — dostępne tylko dla użytkowników z rolą admin
       final isAdminRoute = state.matchedLocation.startsWith(AppRoutes.admin);
@@ -134,6 +165,18 @@ GoRouter appRouter(AppRouterRef ref) {
       GoRoute(
         path: AppRoutes.register,
         pageBuilder: (_, state) => _slidePage(state.pageKey, const RegisterScreen()),
+      ),
+
+      // Onboarding
+      GoRoute(
+        path: AppRoutes.onboarding,
+        pageBuilder: (_, state) => _slidePage(state.pageKey, const OnboardingScreen()),
+      ),
+
+      // Weryfikacja e-mail
+      GoRoute(
+        path: AppRoutes.verifyEmail,
+        pageBuilder: (_, state) => _slidePage(state.pageKey, const VerifyEmailScreen()),
       ),
 
       // Shell z bottom nav bar
@@ -244,7 +287,9 @@ final _splashDoneProvider = Provider<bool>((ref) {
   final isLoggedIn = authState.valueOrNull != null;
   final pets = ref.watch(petsStreamProvider);
   final events = ref.watch(upcomingEventsProvider);
+  final onboarding = ref.watch(onboardingDoneProvider);
   final petsReady = !isLoggedIn || pets.hasValue || pets.hasError;
   final eventsReady = !isLoggedIn || events.hasValue || events.hasError;
-  return !authState.isLoading && timerState.hasValue && petsReady && eventsReady;
+  final onboardingReady = onboarding.hasValue || onboarding.hasError;
+  return !authState.isLoading && timerState.hasValue && petsReady && eventsReady && onboardingReady;
 });
