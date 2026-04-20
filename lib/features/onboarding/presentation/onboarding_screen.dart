@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -69,8 +72,98 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     final colorScheme = Theme.of(context).colorScheme;
 
     return Scaffold(
-      body: SafeArea(
-        child: Column(
+      body: DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFFE8D0FF), Color(0xFFF8F0FF)],
+          ),
+        ),
+        child: Stack(
+          children: [
+            Positioned(
+              top: 100,
+              left: -5,
+              child: RepaintBoundary(
+                child: ImageFiltered(
+                  imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                  child: Transform.rotate(
+                    angle: -30 * math.pi / 180,
+                    child: SvgPicture.asset(
+                      'assets/icons/paw.svg',
+                      width: 105,
+                      colorFilter: ColorFilter.mode(
+                        Colors.white.withValues(alpha: 0.35),
+                        BlendMode.srcIn,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              top: 120,
+              right: -42,
+              child: RepaintBoundary(
+                child: ImageFiltered(
+                  imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                  child: Transform.rotate(
+                    angle: 20 * math.pi / 180,
+                    child: SvgPicture.asset(
+                      'assets/icons/paw.svg',
+                      width: 95,
+                      colorFilter: ColorFilter.mode(
+                        Colors.white.withValues(alpha: 0.35),
+                        BlendMode.srcIn,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              left: -20,
+              bottom: 110,
+              child: RepaintBoundary(
+                child: ImageFiltered(
+                  imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                  child: Transform.rotate(
+                    angle: 25 * math.pi / 180,
+                    child: SvgPicture.asset(
+                      'assets/icons/paw.svg',
+                      width: 100,
+                      colorFilter: ColorFilter.mode(
+                        Colors.white.withValues(alpha: 0.85),
+                        BlendMode.srcIn,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              right: -20,
+              bottom: 40,
+              child: RepaintBoundary(
+                child: ImageFiltered(
+                  imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                  child: Transform.rotate(
+                    angle: -25 * math.pi / 180,
+                    child: SvgPicture.asset(
+                      'assets/icons/paw.svg',
+                      width: 100,
+                      colorFilter: ColorFilter.mode(
+                        Colors.white.withValues(alpha: 0.85),
+                        BlendMode.srcIn,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            SafeArea(
+              child: Column(
           children: [
             // Kropki postępu
             Padding(
@@ -144,7 +237,54 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
               ),
             ),
           ],
+              ),
+            ),
+          ],
         ),
+      ),
+    );
+  }
+}
+
+// ─── Shared animal icon with gradient + white glow ──────────────────────────
+
+class _AnimalIcon extends StatelessWidget {
+  const _AnimalIcon({required this.assetPath});
+  final String assetPath;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      width: 108,
+      height: 108,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          ImageFiltered(
+            imageFilter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+            child: SvgPicture.asset(
+              assetPath,
+              width: 88,
+              height: 88,
+              colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn),
+            ),
+          ),
+          ShaderMask(
+            shaderCallback: (bounds) => LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [colorScheme.primary, const Color(0xFF571C90)],
+            ).createShader(bounds),
+            blendMode: BlendMode.srcIn,
+            child: SvgPicture.asset(
+              assetPath,
+              width: 88,
+              height: 88,
+              colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -164,15 +304,7 @@ class _Step1Language extends ConsumerWidget {
       child: Column(
         children: [
           const SizedBox(height: 32),
-          SvgPicture.asset(
-            'assets/icons/paw.svg',
-            width: 100,
-            height: 100,
-            colorFilter: ColorFilter.mode(
-              Theme.of(context).colorScheme.primary,
-              BlendMode.srcIn,
-            ),
-          ),
+          const _AnimalIcon(assetPath: 'assets/images/species/cat.svg'),
           const SizedBox(height: 32),
           Text(
             l10n.onboardingStep1Title,
@@ -272,11 +404,7 @@ class _Step2Notifications extends StatelessWidget {
       child: Column(
         children: [
           const SizedBox(height: 32),
-          Icon(
-            Icons.notifications_outlined,
-            size: 100,
-            color: colorScheme.primary,
-          ),
+          const _AnimalIcon(assetPath: 'assets/images/species/dog.svg'),
           const SizedBox(height: 32),
           Text(
             l10n.onboardingStep2Title,
@@ -349,15 +477,7 @@ class _Step3Pet extends StatelessWidget {
       child: Column(
         children: [
           const SizedBox(height: 32),
-          SvgPicture.asset(
-            'assets/icons/paw.svg',
-            width: 100,
-            height: 100,
-            colorFilter: ColorFilter.mode(
-              colorScheme.primary,
-              BlendMode.srcIn,
-            ),
-          ),
+          const _AnimalIcon(assetPath: 'assets/images/species/rabbit.svg'),
           const SizedBox(height: 32),
           Text(
             l10n.onboardingStep3Title,

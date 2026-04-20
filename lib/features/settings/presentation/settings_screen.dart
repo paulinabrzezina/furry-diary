@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -55,19 +54,6 @@ class SettingsScreen extends ConsumerWidget {
           const _PrivacyTile(),
           const Divider(),
 
-          // Reset onboardingu — tylko w trybie debug
-          if (kDebugMode)
-            ListTile(
-              leading: const Icon(Icons.replay, color: Colors.orange),
-              title: const Text('Reset onboardingu [DEBUG]',
-                  style: TextStyle(color: Colors.orange)),
-              onTap: () async {
-                await resetOnboarding();
-                ref.invalidate(onboardingDoneProvider);
-                if (context.mounted) context.go(AppRoutes.onboarding);
-              },
-            ),
-
           // Wyloguj
           ListTile(
             leading: const Icon(Icons.logout),
@@ -102,6 +88,16 @@ class _AdminTile extends ConsumerWidget {
           title: Text(l10n.adminTitle),
           trailing: const Icon(Icons.chevron_right),
           onTap: () => context.push(AppRoutes.admin),
+        ),
+        ListTile(
+          leading: const Icon(Icons.replay, color: Colors.orange),
+          title: const Text('Reset onboardingu',
+              style: TextStyle(color: Colors.orange)),
+          onTap: () async {
+            await resetOnboarding();
+            ref.invalidate(onboardingDoneProvider);
+            if (context.mounted) context.go(AppRoutes.onboarding);
+          },
         ),
         const Divider(),
       ],

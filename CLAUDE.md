@@ -12,7 +12,7 @@ flutter pub get
 dart run build_runner build --delete-conflicting-outputs
 dart run build_runner watch --delete-conflicting-outputs  # during development
 
-# Localization (after editing app_en.arb or app_pl.arb)
+# Localization (after editing app_en.arb or app_pl.arb; config is read from l10n.yaml)
 flutter gen-l10n
 
 # Run
