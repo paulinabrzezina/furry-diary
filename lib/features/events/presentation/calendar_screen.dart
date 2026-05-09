@@ -18,11 +18,27 @@ import '../domain/event_type.dart';
 /// Kolor markera dla danego typu zdarzenia.
 Color _eventColor(EventType type, BuildContext context) => type.color;
 
-class CalendarScreen extends ConsumerWidget {
+class CalendarScreen extends ConsumerStatefulWidget {
   const CalendarScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<CalendarScreen> createState() => _CalendarScreenState();
+}
+
+class _CalendarScreenState extends ConsumerState<CalendarScreen> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final now = DateTime.now();
+      ref.read(calendarSelectedDayProvider.notifier).state = null;
+      ref.read(calendarFocusedDayProvider.notifier).state = now;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final locale = ref.watch(localeProvider).languageCode;
     final selectedDay = ref.watch(calendarSelectedDayProvider);

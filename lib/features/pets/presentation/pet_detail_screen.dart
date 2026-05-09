@@ -14,7 +14,6 @@ import '../../../shared/widgets/event_badge.dart';
 import '../../../shared/widgets/error_view.dart';
 import '../../../shared/widgets/gradient_app_bar.dart';
 import '../../../shared/widgets/dialog_actions.dart';
-import '../../../shared/widgets/gradient_button.dart';
 import '../../../shared/widgets/event_tile.dart';
 import '../../../shared/widgets/pet_avatar.dart';
 import '../../events/domain/event_model.dart';
@@ -70,40 +69,6 @@ class _PetDetailScreenState extends ConsumerState<PetDetailScreen>
   ) async {
     final repo = ref.read(petRepositoryProvider);
 
-    // Zwierzak ma wielu właścicieli — zapytaj o zakres usunięcia
-    if (pet.ownerIds.length > 1) {
-      final result = await showDialog<_DeleteChoice>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(l10n.commonConfirmDelete),
-          content: Text(l10n.petDeleteSharedConfirm(pet.name)),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: Text(l10n.commonCancel),
-            ),
-            OutlinedButton(
-              onPressed: () => Navigator.pop(ctx, _DeleteChoice.leaveOnly),
-              child: Text(l10n.petLeaveOnly),
-            ),
-            GradientButton(
-              onPressed: () => Navigator.pop(ctx, _DeleteChoice.forEveryone),
-              child: Text(l10n.petDeleteForEveryone),
-            ),
-          ],
-        ),
-      );
-      if (result == null || !context.mounted) return;
-      context.go(AppRoutes.petsList);
-      if (result == _DeleteChoice.forEveryone) {
-        repo.deletePet(pet.id);
-      } else {
-        repo.leavePet(pet.id);
-      }
-      return;
-    }
-
-    // Jedyny właściciel — standardowy dialog
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -121,7 +86,11 @@ class _PetDetailScreenState extends ConsumerState<PetDetailScreen>
     );
     if (confirm == true && context.mounted) {
       context.go(AppRoutes.petsList);
-      repo.deletePet(pet.id);
+      if (pet.ownerIds.length > 1) {
+        repo.leavePet(pet.id);
+      } else {
+        repo.deletePet(pet.id);
+      }
     }
   }
 
@@ -315,7 +284,6 @@ class _PetInfoHeader extends ConsumerWidget {
               child: pet.photoUrl != null
                   ? CachedNetworkImage(
                       imageUrl: pet.photoUrl!,
-                      cacheKey: 'pet_${pet.id}',
                       fit: BoxFit.cover,
                       filterQuality: FilterQuality.medium,
                     )
@@ -451,6 +419,7 @@ class _EventsTabState extends ConsumerState<_EventsTab> {
   EventType? _cachedFilter;
   List<EventType> _presentTypes = const [];
   List<PetEvent> _upcoming = const [];
+  List<PetEvent> _overdue = const [];
   List<PetEvent> _past = const [];
   List<PetEvent> _filtered = const [];
 
@@ -468,16 +437,21 @@ class _EventsTabState extends ConsumerState<_EventsTab> {
         : allEvents.where((e) => e.type == filter).toList();
 
     final upcoming = <PetEvent>[];
+    final overdue = <PetEvent>[];
     final past = <PetEvent>[];
     for (final e in _filtered) {
       if (e.isTemplate || (!e.isDone && e.dateTime.isAfter(now))) {
         upcoming.add(e);
+      } else if (!e.isDone && !e.dateTime.isAfter(now) && (e.isVirtual || e.recurrence != null)) {
+        overdue.add(e);
       } else {
         past.add(e);
       }
     }
     past.sort((a, b) => b.dateTime.compareTo(a.dateTime));
+    overdue.sort((a, b) => a.dateTime.compareTo(b.dateTime));
     _upcoming = upcoming;
+    _overdue = overdue;
     _past = past;
   }
 
@@ -495,6 +469,7 @@ class _EventsTabState extends ConsumerState<_EventsTab> {
 
     final presentTypes = _presentTypes;
     final upcoming = _upcoming;
+    final overdue = _overdue;
     final past = _past;
     final filtered = _filtered;
 
@@ -540,6 +515,18 @@ class _EventsTabState extends ConsumerState<_EventsTab> {
             ),
             const SizedBox(height: 8),
             ...upcoming.map((e) => AppEventTile(event: e, showPhoto: false)),
+            const SizedBox(height: 20),
+          ],
+
+          // Zaległe powtarzalne
+          if (overdue.isNotEmpty) ...[
+            _SectionHeader(
+              icon: Icons.warning_amber_outlined,
+              title: l10n.eventsOverdue,
+              color: Theme.of(context).colorScheme.error,
+            ),
+            const SizedBox(height: 8),
+            ...overdue.map((e) => AppEventTile(event: e, showPhoto: false)),
             const SizedBox(height: 20),
           ],
 
@@ -706,9 +693,6 @@ class _CircleIconButton extends StatelessWidget {
   }
 }
 
-// ── Enum wyboru zakresu usunięcia ─────────────────────────────────────────────
-
-enum _DeleteChoice { leaveOnly, forEveryone }
 
 // ── Dialog udostępniania zwierzaka ────────────────────────────────────────────
 

@@ -50,9 +50,20 @@ class HomeScreen extends ConsumerWidget {
           }
 
           final upcoming = upcomingAsync.valueOrNull ?? [];
+          final overdue = ref.watch(overdueEventsProvider);
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
             children: [
+              if (overdue.isNotEmpty) ...[
+                _SectionHeader(
+                  icon: Icon(Icons.warning_amber_outlined, size: 18, color: Theme.of(context).colorScheme.error),
+                  title: l10n.eventsOverdue,
+                  titleColor: Theme.of(context).colorScheme.error,
+                ),
+                const SizedBox(height: 8),
+                ...overdue.map((e) => AppEventTile(event: e)),
+                const SizedBox(height: 20),
+              ],
               if (upcoming.isNotEmpty) ...[
                 _SectionHeader(
                   icon: Icon(Icons.event_outlined, size: 18, color: Theme.of(context).colorScheme.primary),
@@ -89,12 +100,14 @@ class HomeScreen extends ConsumerWidget {
 }
 
 class _SectionHeader extends StatelessWidget {
-  const _SectionHeader({required this.icon, required this.title});
+  const _SectionHeader({required this.icon, required this.title, this.titleColor});
   final Widget icon;
   final String title;
+  final Color? titleColor;
 
   @override
   Widget build(BuildContext context) {
+    final color = titleColor ?? Theme.of(context).colorScheme.primary;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
@@ -106,7 +119,7 @@ class _SectionHeader extends StatelessWidget {
         Text(
           title,
           style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                color: Theme.of(context).colorScheme.primary,
+                color: color,
                 fontWeight: FontWeight.bold,
               ),
         ),

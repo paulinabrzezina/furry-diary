@@ -23,16 +23,18 @@ class _ProductsAdminScreenState extends ConsumerState<ProductsAdminScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs;
 
-  static const _types = [
-    EventType.medication,
-    EventType.vaccination,
-    EventType.deworming,
+  // Zakładki: [leczenie+odrobaczanie, szczepienia]
+  static const _tabTypes = [EventType.medication, EventType.vaccination];
+
+  static const _tabLists = [
+    [EventType.medication, EventType.deworming],
+    [EventType.vaccination],
   ];
 
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: _types.length, vsync: this);
+    _tabs = TabController(length: _tabTypes.length, vsync: this);
   }
 
   @override
@@ -58,19 +60,22 @@ class _ProductsAdminScreenState extends ConsumerState<ProductsAdminScreen>
         title: Text(l10n.adminProductsTitle),
         bottom: TabBar(
           controller: _tabs,
-          tabs: _types.map((t) => Tab(text: t.label(l10n))).toList(),
+          tabs: _tabTypes.map((t) => Tab(text: t.label(l10n))).toList(),
         ),
       ),
       body: SafeArea(
         top: false,
         child: TabBarView(
           controller: _tabs,
-          children: _types.map((t) => _ProductList(type: t)).toList(),
+          children: _tabLists
+              .map((types) => _ProductList(types: types))
+              .toList(),
         ),
       ),
       floatingActionButton: FloatingActionButton(
         onPressed: () {
-          final type = _types[_tabs.index];
+          // Dla wspólnej zakładki leki/odrobaczanie — zapisujemy jako medication
+          final type = _tabTypes[_tabs.index];
           final repo = ref.read(adminRepositoryProvider);
           showDialog<void>(
             context: context,
@@ -86,14 +91,14 @@ class _ProductsAdminScreenState extends ConsumerState<ProductsAdminScreen>
 // ── Lista preparatów ──────────────────────────────────────────────────────────
 
 class _ProductList extends ConsumerWidget {
-  const _ProductList({required this.type});
-  final EventType type;
+  const _ProductList({required this.types});
+  final List<EventType> types;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
     final all = ref.watch(allProductsProvider).valueOrNull ?? [];
-    final items = all.where((p) => p.type == type).toList();
+    final items = all.where((p) => types.contains(p.type)).toList();
     final repo = ref.read(adminRepositoryProvider);
 
     if (items.isEmpty) {

@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../../../core/utils/input_sanitizer.dart';
 import '../../../l10n/app_localizations.dart';
@@ -55,6 +56,32 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
   PetEvent? _event;
 
   bool get _isEditing => widget.initialEvent != null;
+
+  Future<void> _onReminderChanged(int? value) async {
+    if (value == null) {
+      setState(() => _reminderMinutes = null);
+      return;
+    }
+    var status = await Permission.notification.status;
+    if (!status.isGranted) {
+      status = await Permission.notification.request();
+    }
+    if (!mounted) return;
+    if (status.isGranted) {
+      setState(() => _reminderMinutes = value);
+      return;
+    }
+    // Uprawnienie odmówione — cofamy wybór i informujemy użytkownika.
+    setState(() => _reminderMinutes = null);
+    final l10n = AppLocalizations.of(context);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(l10n.onboardingStep2Denied),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+    if (status.isPermanentlyDenied) openAppSettings();
+  }
 
   bool get _hasProduct =>
       _type == EventType.medication ||
@@ -199,6 +226,9 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
     }
   }
 
+  static bool _isSharedType(EventType t) =>
+      t == EventType.medication || t == EventType.deworming;
+
   /// Scala produkty z globalnej bazy (priorytet) z historią własnych wydarzeń.
   Map<String, String?> _buildProductMap(
       List<PetEvent> events, EventType type, List<ProductEntry> dbProducts) {
@@ -207,9 +237,13 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
     for (final p in dbProducts) {
       map[p.name] = p.disease;
     }
-    // Historia — uzupełnia produkty spoza bazy; nie nadpisuje disease z bazy
+    // Historia — uzupełnia produkty spoza bazy; nie nadpisuje disease z bazy.
+    // Leczenie i odrobaczanie dzielą wspólną historię.
     for (final e in events) {
-      if (e.type == type && (e.product?.isNotEmpty ?? false)) {
+      final typeMatch = _isSharedType(type)
+          ? _isSharedType(e.type)
+          : e.type == type;
+      if (typeMatch && (e.product?.isNotEmpty ?? false)) {
         map.putIfAbsent(e.product!, () => e.disease);
       }
     }
@@ -235,7 +269,9 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
 
     final allEvents = ref.watch(recentEventsProvider).valueOrNull ?? [];
     final dbProducts = _hasProduct
-        ? (ref.watch(productsByTypeProvider(_type)).valueOrNull ?? <ProductEntry>[])
+        ? (_isSharedType(_type)
+            ? (ref.watch(sharedMedicationProductsProvider).valueOrNull ?? <ProductEntry>[])
+            : (ref.watch(productsByTypeProvider(_type)).valueOrNull ?? <ProductEntry>[]))
         : <ProductEntry>[];
     final productMap = _buildProductMap(allEvents, _type, dbProducts);
 
@@ -385,7 +421,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
                 DropdownMenuItem(
                     value: 1440, child: Text(l10n.eventReminder1day)),
               ],
-              onChanged: (v) => setState(() => _reminderMinutes = v),
+              onChanged: (v) => _onReminderChanged(v),
             ),
             const SizedBox(height: 16),
 

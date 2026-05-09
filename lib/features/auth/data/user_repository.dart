@@ -15,7 +15,12 @@ part 'user_repository.g.dart';
 UserRepository userRepository(UserRepositoryRef ref) => UserRepository();
 
 class UserRepository implements IUserRepository {
-  final _firestore = FirebaseFirestore.instance;
+  UserRepository({FirebaseFirestore? firestore, FirebaseAuth? auth})
+      : _firestore = firestore ?? FirebaseFirestore.instance,
+        _auth = auth ?? FirebaseAuth.instance;
+
+  final FirebaseFirestore _firestore;
+  final FirebaseAuth _auth;
 
   CollectionReference<Map<String, dynamic>> get _col =>
       _firestore.collection(AppConstants.usersCollection);
@@ -43,8 +48,7 @@ class UserRepository implements IUserRepository {
       .snapshots()
       .asyncMap((doc) async {
         if (!doc.exists) {
-          final email =
-              FirebaseAuth.instance.currentUser?.email ?? '';
+          final email = _auth.currentUser?.email ?? '';
           await createProfile(uid: uid, email: email);
           return null;
         }

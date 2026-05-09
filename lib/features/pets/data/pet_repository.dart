@@ -45,8 +45,12 @@ final pendingNotificationsProvider =
 });
 
 class PetRepository implements IPetRepository {
-  final _firestore = FirebaseFirestore.instance;
-  final _auth = FirebaseAuth.instance;
+  PetRepository({FirebaseFirestore? firestore, FirebaseAuth? auth})
+      : _firestore = firestore ?? FirebaseFirestore.instance,
+        _auth = auth ?? FirebaseAuth.instance;
+
+  final FirebaseFirestore _firestore;
+  final FirebaseAuth _auth;
   final _uuid = const Uuid();
 
   String get _userId {

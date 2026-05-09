@@ -56,6 +56,9 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  fake_cloud_firestore: ^3.0.3
+  firebase_auth_mocks: ^0.14.1
+  mocktail: ^1.0.4
   build_runner: ^2.4.12
   riverpod_generator: ^2.4.3
   custom_lint: ^0.6.4
@@ -67,6 +70,8 @@ flutter_launcher_icons:
   android: true
   image_path: "assets/images/icon.png"
   min_sdk_android: 21
+  adaptive_icon_background: "#7925B8"
+  adaptive_icon_foreground: "assets/images/icon.png"
 
 flutter:
   uses-material-design: true

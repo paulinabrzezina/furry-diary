@@ -21,6 +21,7 @@ final petEventsProvider =
   final petTemplates = allTemplates.where((t) => t.petId == petId).toList();
   final now = DateTime.now();
 
+  final overdueFrom = now.subtract(const Duration(days: 90));
   final virtual = <PetEvent>[];
   for (final tmpl in petTemplates) {
     final rec = tmpl.recurrence;
@@ -36,6 +37,14 @@ final petEventsProvider =
         isTemplate: false,
       ));
     }
+
+    // Zaległe: przeszłe niewykonane wystąpienia (okno 90 dni wstecz)
+    final overdueOccurrences = generateVirtualEvents(
+      templates: [tmpl],
+      from: overdueFrom,
+      to: now,
+    ).where((e) => !e.isDone).toList();
+    virtual.addAll(overdueOccurrences);
 
     // 1 następne zaplanowane wystąpienie (pomijamy wyjątki i ukończone)
     final allExceptions = [

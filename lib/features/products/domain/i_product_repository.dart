@@ -3,6 +3,7 @@ import 'product_entry.dart';
 
 abstract class IProductRepository {
   Stream<List<ProductEntry>> watchByType(EventType type);
+  Stream<List<ProductEntry>> watchShared();
   Stream<List<ProductEntry>> watchAll();
 
   Future<void> addProduct({

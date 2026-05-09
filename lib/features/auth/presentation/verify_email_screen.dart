@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui';
 
-import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuthException;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -27,7 +27,7 @@ class _VerifyEmailScreenState extends ConsumerState<VerifyEmailScreen> {
   String? _message;
   bool _messageIsError = false;
 
-  String get _email => FirebaseAuth.instance.currentUser?.email ?? '';
+  String get _email => ref.read(authRepositoryProvider).currentUser?.email ?? '';
 
   @override
   void initState() {

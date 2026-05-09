@@ -37,6 +37,33 @@ final _virtualUpcomingEventsProvider = Provider<List<PetEvent>>((ref) {
   ).where((e) => !e.isDone).toList();
 });
 
+/// Wirtualne zaległe wystąpienia z serii fixed — niewykonane w oknie 90 dni wstecz.
+/// Dla każdej serii zwraca wyłącznie najnowsze zaległe wystąpienie.
+final overdueEventsProvider = Provider<List<PetEvent>>((ref) {
+  final now = DateTime.now();
+  final from = now.subtract(const Duration(days: 90));
+  final templates = ref.watch(eventTemplatesProvider).valueOrNull ?? [];
+  final all = generateVirtualEvents(
+    templates: templates,
+    from: from,
+    to: now,
+  ).where((e) => !e.isDone).toList();
+
+  // Jedno (najnowsze) zaległe wystąpienie na serię
+  final Map<String, PetEvent> latestPerSeries = {};
+  for (final e in all) {
+    final key = e.templateId ?? e.id;
+    final existing = latestPerSeries[key];
+    if (existing == null || e.dateTime.isAfter(existing.dateTime)) {
+      latestPerSeries[key] = e;
+    }
+  }
+
+  final result = latestPerSeries.values.toList();
+  result.sort((a, b) => a.dateTime.compareTo(b.dateTime));
+  return result;
+});
+
 /// Globalny stream nadchodzących wydarzeń.
 /// Reaguje na zmiany auth — resetuje się przy zmianie użytkownika.
 final upcomingEventsProvider = StreamProvider<List<PetEvent>>((ref) {
@@ -85,11 +112,16 @@ List<PetEvent> generateVirtualEvents({
 }
 
 class EventRepository implements IEventRepository {
-  EventRepository({required this.notificationService});
+  EventRepository({
+    required this.notificationService,
+    FirebaseFirestore? firestore,
+    FirebaseAuth? auth,
+  })  : _firestore = firestore ?? FirebaseFirestore.instance,
+        _auth = auth ?? FirebaseAuth.instance;
 
   final NotificationService notificationService;
-  final _firestore = FirebaseFirestore.instance;
-  final _auth = FirebaseAuth.instance;
+  final FirebaseFirestore _firestore;
+  final FirebaseAuth _auth;
   final _uuid = const Uuid();
 
   String get _userId {

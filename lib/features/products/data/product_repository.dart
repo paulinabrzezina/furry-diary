@@ -18,8 +18,13 @@ ProductRepository productRepository(ProductRepositoryRef ref) =>
 /// Produkty dla danego typu zdarzenia — stream dla autocomplete.
 final productsByTypeProvider =
     StreamProvider.autoDispose.family<List<ProductEntry>, EventType>(
-  (ref, type) =>
-      ref.watch(productRepositoryProvider).watchByType(type),
+  (ref, type) => ref.watch(productRepositoryProvider).watchByType(type),
+);
+
+/// Wspólna baza preparatów dla leczenia i odrobaczania.
+final sharedMedicationProductsProvider =
+    StreamProvider.autoDispose<List<ProductEntry>>(
+  (ref) => ref.watch(productRepositoryProvider).watchShared(),
 );
 
 class ProductRepository implements IProductRepository {
@@ -34,6 +39,19 @@ class ProductRepository implements IProductRepository {
       .orderBy('name')
       .snapshots()
       .map((s) => s.docs.map(ProductEntry.fromFirestore).toList());
+
+  /// Preparaty leczenia i odrobaczania — wspólna pula, sortowana po stronie klienta.
+  Stream<List<ProductEntry>> watchShared() => _col
+      .where('type', whereIn: [
+        EventType.medication.name,
+        EventType.deworming.name,
+      ])
+      .snapshots()
+      .map((s) {
+        final list = s.docs.map(ProductEntry.fromFirestore).toList();
+        list.sort((a, b) => a.name.compareTo(b.name));
+        return list;
+      });
 
   Stream<List<ProductEntry>> watchAll() => _col
       .orderBy('type')

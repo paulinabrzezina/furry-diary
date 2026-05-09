@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 
 import '../../../core/utils/input_sanitizer.dart';
 import '../../../l10n/app_localizations.dart';
+import '../../../shared/widgets/dialog_actions.dart';
 import '../../../shared/widgets/gradient_button.dart';
 import '../data/weight_providers.dart';
 import '../data/weight_repository.dart';
@@ -394,7 +395,24 @@ class _WeightTile extends StatelessWidget {
       trailing: IconButton(
         icon: Icon(Icons.delete_outline,
             size: 18, color: Theme.of(context).colorScheme.outline),
-        onPressed: () => onDelete(entry.id),
+        onPressed: () async {
+          final l10n = AppLocalizations.of(context);
+          final confirmed = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: Text(l10n.commonConfirmDelete),
+              actions: [
+                DialogActions(
+                  cancelLabel: l10n.commonCancel,
+                  actionLabel: l10n.commonDelete,
+                  onCancel: () => Navigator.pop(ctx, false),
+                  onAction: () => Navigator.pop(ctx, true),
+                ),
+              ],
+            ),
+          );
+          if (confirmed == true) onDelete(entry.id);
+        },
       ),
     );
   }

@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../features/events/data/calendar_providers.dart';
 import '../../features/pets/data/pet_repository.dart';
 import '../../l10n/app_localizations.dart';
+import '../../shared/widgets/dialog_actions.dart';
 import '../../shared/widgets/paw_svg_icon.dart';
 import '../router/app_router.dart';
 import '../services/notification_service.dart';
@@ -20,6 +21,59 @@ class MainShell extends ConsumerStatefulWidget {
 
 class _MainShellState extends ConsumerState<MainShell> {
   final Set<String> _shownDocIds = {};
+  final List<Map<String, dynamic>> _pendingInvites = [];
+  bool _showingDialog = false;
+
+
+  Future<void> _processNextInvite() async {
+    if (_pendingInvites.isEmpty || _showingDialog || !mounted) return;
+    _showingDialog = true;
+    final n = _pendingInvites.removeAt(0);
+    await _showInviteDialog(n);
+    _showingDialog = false;
+    if (mounted) _processNextInvite();
+  }
+
+  Future<void> _showInviteDialog(Map<String, dynamic> n) async {
+    if (!mounted) return;
+    final docId = n['_docId'] as String;
+    final petId = n['petId'] as String? ?? '';
+    final petName = n['petName'] as String? ?? '';
+    final fromEmail = n['fromEmail'] as String? ?? '';
+    final l10n = AppLocalizations.of(context);
+    final repo = ref.read(petRepositoryProvider);
+
+    final accepted = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.petInviteTitle),
+        content: Text(l10n.notificationNewPetBody(fromEmail, petName)),
+        actions: [
+          DialogActions(
+            cancelLabel: l10n.petInviteReject,
+            actionLabel: l10n.petInviteAccept,
+            onCancel: () => Navigator.pop(ctx, false),
+            onAction: () => Navigator.pop(ctx, true),
+          ),
+        ],
+      ),
+    );
+
+    if (!mounted) return;
+
+    if (accepted == true) {
+      await repo.markNotificationRead(docId);
+    } else if (accepted == false) {
+      if (petId.isNotEmpty) {
+        try {
+          await repo.leavePet(petId);
+        } catch (_) {}
+      }
+      await repo.markNotificationRead(docId);
+    }
+    // accepted == null → dialog zamknięty inaczej (np. back), spróbuj ponownie przy kolejnym uruchomieniu
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -46,8 +100,13 @@ class _MainShellState extends ConsumerState<MainShell> {
               body: l10n.notificationNewPetBody(fromEmail, petName),
             );
 
-            // Oznacz jako przeczytane
-            ref.read(petRepositoryProvider).markNotificationRead(docId);
+            // Zakolejkuj dialog akceptacji/odrzucenia
+            _pendingInvites.add(n);
+          }
+          if (_pendingInvites.isNotEmpty) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) _processNextInvite();
+            });
           }
         });
       },

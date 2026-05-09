@@ -36,7 +36,6 @@ class PolaroidPetCard extends StatelessWidget {
                   child: pet.photoUrl != null
                       ? CachedNetworkImage(
                           imageUrl: pet.photoUrl!,
-                          cacheKey: 'pet_${pet.id}',
                           fit: BoxFit.cover,
                           filterQuality: FilterQuality.medium,
                         )

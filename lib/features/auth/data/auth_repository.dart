@@ -15,11 +15,13 @@ AuthRepository authRepository(AuthRepositoryRef ref) =>
     AuthRepository(ref.read(userRepositoryProvider));
 
 class AuthRepository implements IAuthRepository {
-  AuthRepository(this._userRepository);
+  AuthRepository(this._userRepository, {FirebaseAuth? auth, FirebaseFirestore? firestore})
+      : _auth = auth ?? FirebaseAuth.instance,
+        _firestore = firestore ?? FirebaseFirestore.instance;
 
   final UserRepository _userRepository;
-  final _auth = FirebaseAuth.instance;
-  final _firestore = FirebaseFirestore.instance;
+  final FirebaseAuth _auth;
+  final FirebaseFirestore _firestore;
 
   User? get currentUser => _auth.currentUser;
 
@@ -114,6 +116,8 @@ class AuthRepository implements IAuthRepository {
     await _auth.signOut();
     // Wyczyść lokalny cache Firestore — zapobiega dostępowi do danych
     // poprzedniego użytkownika na urządzeniu współdzielonym.
-    await FirebaseFirestore.instance.clearPersistence();
+    try {
+      await _firestore.clearPersistence();
+    } catch (_) {}
   }
 }
