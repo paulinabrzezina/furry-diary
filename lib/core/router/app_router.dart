@@ -6,6 +6,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../providers/onboarding_provider.dart';
 import '../providers/user_provider.dart';
+import '../theme/app_theme.dart';
 import '../utils/date_utils.dart';
 import '../../features/events/data/event_repository.dart';
 import '../../features/pets/data/pet_repository.dart';
@@ -30,7 +31,7 @@ import '../widgets/main_shell.dart';
 
 part 'app_router.g.dart';
 
-// Ścieżki aplikacji
+// App routes
 abstract final class AppRoutes {
   static const home = '/home';
   static const login = '/login';
@@ -52,7 +53,9 @@ abstract final class AppRoutes {
   static const splash = '/splash';
 }
 
-/// Czysta animacja slide z prawej + fade — bez nakładania ekranów.
+/// Slide from the right – the new screen comes in with its own gradient
+/// background, so the transparent Scaffold doesn't reveal the previous screen
+/// during the animation.
 Page<T> _slidePage<T>(LocalKey key, Widget child) => CustomTransitionPage<T>(
       key: key,
       child: child,
@@ -67,17 +70,38 @@ Page<T> _slidePage<T>(LocalKey key, Widget child) => CustomTransitionPage<T>(
           curve: Curves.easeOutCubic,
           reverseCurve: Curves.easeInCubic,
         ));
-
-        final fade = Tween<double>(begin: 0.0, end: 1.0).animate(
-          CurvedAnimation(
-            parent: animation,
-            curve: const Interval(0.0, 0.6, curve: Curves.easeOut),
+        final isDark = Theme.of(context).brightness == Brightness.dark;
+        return SlideTransition(
+          position: slide,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: isDark ? AppTheme.gradientDark : AppTheme.gradientLight,
+            ),
+            child: child,
           ),
         );
+      },
+    );
 
+/// Fade with the app gradient painted behind the page – used for the main
+/// shell, which is entered from the splash/login/onboarding. The default
+/// MaterialPage (zoom transition on Android) showed the transparent Scaffold
+/// without any background for a moment when the splash went away.
+Page<T> _fadePage<T>(LocalKey key, Widget child) => CustomTransitionPage<T>(
+      key: key,
+      child: child,
+      transitionDuration: const Duration(milliseconds: 300),
+      reverseTransitionDuration: const Duration(milliseconds: 220),
+      transitionsBuilder: (context, animation, secondaryAnimation, child) {
+        final isDark = Theme.of(context).brightness == Brightness.dark;
         return FadeTransition(
-          opacity: fade,
-          child: SlideTransition(position: slide, child: child),
+          opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: isDark ? AppTheme.gradientDark : AppTheme.gradientLight,
+            ),
+            child: child,
+          ),
         );
       },
     );
@@ -90,6 +114,17 @@ class _RouterNotifier extends ChangeNotifier {
     });
     ref.listen(currentUserProfileProvider, (_, __) => notifyListeners());
     ref.listen(onboardingDoneProvider, (_, __) => notifyListeners());
+    // Right after sign-in the pets load a moment later: re-run the redirect
+    // when the account turns out to have pets (skips onboarding for it).
+    // Also when the stream first delivers (even an empty list): the redirect
+    // holds the login screen until the pets are known.
+    ref.listen(petsStreamProvider, (prev, next) {
+      final hadPets = prev?.valueOrNull?.isNotEmpty ?? false;
+      final hasPets = next.valueOrNull?.isNotEmpty ?? false;
+      final wasKnown = prev != null && (prev.hasValue || prev.hasError);
+      final isKnown = next.hasValue || next.hasError;
+      if (hadPets != hasPets || wasKnown != isKnown) notifyListeners();
+    });
   }
 }
 
@@ -112,12 +147,30 @@ GoRouter appRouter(AppRouterRef ref) {
       final isAuthRoute = state.matchedLocation == AppRoutes.login ||
           state.matchedLocation == AppRoutes.register;
 
-      final onboardingDone = ref.read(onboardingDoneProvider).valueOrNull ?? true;
+      // The onboarding flag lives on the device; an account that already has
+      // pets (new phone, reinstall) must not be told to "add your first pet".
+      // The splash waits for the pets stream, so this is known here.
+      final petsAsync = ref.read(petsStreamProvider);
+      final hasPets = (petsAsync.valueOrNull ?? const []).isNotEmpty;
+      final flagDone = ref.read(onboardingDoneProvider).valueOrNull ?? true;
+      // Right after signing in (fresh install) the pets are not loaded yet;
+      // deciding now showed the onboarding for a split second before jumping
+      // to home. Stay on the login screen until they are known.
+      final onboardingPending = isLoggedIn &&
+          !flagDone &&
+          !(petsAsync.hasValue || petsAsync.hasError);
+      if (!flagDone && hasPets) {
+        // persist AND refresh the in-memory flag – otherwise losing the last
+        // pet later (leave/delete) bounced the user back to onboarding
+        completeOnboarding()
+            .then((_) => ref.invalidate(onboardingDoneProvider));
+      }
+      final onboardingDone = flagDone || hasPets;
       final isOnboardingRoute = state.matchedLocation == AppRoutes.onboarding;
       final isVerifyRoute = state.matchedLocation == AppRoutes.verifyEmail;
 
-      // Weryfikacja e-mail: sprawdzamy bezpośrednio currentUser (świeże po reload()),
-      // a nie wartość ze streamu, żeby poprawnie reagować po user.reload().
+      // Email verification: we check currentUser directly (fresh after reload())
+      // rather than the stream value, to react correctly after user.reload().
       final currentUser = FirebaseAuth.instance.currentUser;
       final isEmailProvider =
           currentUser?.providerData.any((p) => p.providerId == 'password') ?? false;
@@ -132,16 +185,18 @@ GoRouter appRouter(AppRouterRef ref) {
       if (!isLoggedIn && !isAuthRoute) return AppRoutes.login;
       if (isLoggedIn && isAuthRoute) {
         if (needsVerification) return AppRoutes.verifyEmail;
+        if (onboardingPending) return null;
         return onboardingDone ? AppRoutes.home : AppRoutes.onboarding;
       }
       if (needsVerification && !isVerifyRoute) return AppRoutes.verifyEmail;
       if (!needsVerification && isVerifyRoute) {
+        if (onboardingPending) return null;
         return onboardingDone ? AppRoutes.home : AppRoutes.onboarding;
       }
       if (isLoggedIn && !onboardingDone && !isOnboardingRoute && !isVerifyRoute) return AppRoutes.onboarding;
       if (isLoggedIn && onboardingDone && isOnboardingRoute) return AppRoutes.home;
 
-      // Trasy admina — dostępne tylko dla użytkowników z rolą admin
+      // Admin routes – accessible only to users with the admin role
       final isAdminRoute = state.matchedLocation.startsWith(AppRoutes.admin);
       if (isAdminRoute) {
         final profile = ref.read(currentUserProfileProvider).valueOrNull;
@@ -154,7 +209,8 @@ GoRouter appRouter(AppRouterRef ref) {
       // Splash
       GoRoute(
         path: AppRoutes.splash,
-        builder: (_, __) => const SplashScreen(),
+        pageBuilder: (_, state) =>
+            NoTransitionPage(key: state.pageKey, child: const SplashScreen()),
       ),
 
       // Auth
@@ -173,32 +229,48 @@ GoRouter appRouter(AppRouterRef ref) {
         pageBuilder: (_, state) => _slidePage(state.pageKey, const OnboardingScreen()),
       ),
 
-      // Weryfikacja e-mail
+      // Email verification
       GoRoute(
         path: AppRoutes.verifyEmail,
         pageBuilder: (_, state) => _slidePage(state.pageKey, const VerifyEmailScreen()),
       ),
 
-      // Shell z bottom nav bar
-      ShellRoute(
-        builder: (context, state, child) => MainShell(child: child),
-        routes: [
-          GoRoute(
-            path: AppRoutes.home,
-            builder: (_, __) => const HomeScreen(),
-          ),
-          GoRoute(
-            path: AppRoutes.petsList,
-            builder: (_, __) => const PetsListScreen(),
-          ),
-          GoRoute(
-            path: AppRoutes.calendar,
-            builder: (_, __) => const CalendarScreen(),
-          ),
-          GoRoute(
-            path: AppRoutes.settings,
-            builder: (_, __) => const SettingsScreen(),
-          ),
+      // Shell with bottom nav bar. indexedStack keeps every tab alive: switching
+      // tabs no longer rebuilds the screen from scratch (scroll position, calendar
+      // month and loaded data survive, no loading flash). The plain ShellRoute
+      // used to dispose and recreate the tab on every switch.
+      StatefulShellRoute.indexedStack(
+        // Constant key: the shell page must stay the same page across tab
+        // switches, so the fade plays only when the shell is first entered.
+        pageBuilder: (context, state, navigationShell) => _fadePage(
+          const ValueKey('main-shell'),
+          MainShell(navigationShell: navigationShell),
+        ),
+        branches: [
+          StatefulShellBranch(routes: [
+            GoRoute(
+              path: AppRoutes.home,
+              pageBuilder: (_, __) => const NoTransitionPage(child: HomeScreen()),
+            ),
+          ]),
+          StatefulShellBranch(routes: [
+            GoRoute(
+              path: AppRoutes.petsList,
+              pageBuilder: (_, __) => const NoTransitionPage(child: PetsListScreen()),
+            ),
+          ]),
+          StatefulShellBranch(routes: [
+            GoRoute(
+              path: AppRoutes.calendar,
+              pageBuilder: (_, __) => const NoTransitionPage(child: CalendarScreen()),
+            ),
+          ]),
+          StatefulShellBranch(routes: [
+            GoRoute(
+              path: AppRoutes.settings,
+              pageBuilder: (_, __) => const NoTransitionPage(child: SettingsScreen()),
+            ),
+          ]),
         ],
       ),
 
@@ -212,7 +284,7 @@ GoRouter appRouter(AppRouterRef ref) {
         pageBuilder: (_, state) => _slidePage(state.pageKey, const ProductsAdminScreen()),
       ),
 
-      // Zwierzęta (poza shellem)
+      // Pets (outside the shell)
       GoRoute(
         path: AppRoutes.petAdd,
         pageBuilder: (_, state) => _slidePage(state.pageKey, const PetFormScreen()),
@@ -236,8 +308,8 @@ GoRouter appRouter(AppRouterRef ref) {
         pageBuilder: (_, state) => _slidePage(state.pageKey, const ChipScannerScreen()),
       ),
 
-      // Wydarzenia — eventAdd i eventEdit muszą być przed eventDetail,
-      // żeby /events/add nie był dopasowany przez /events/:eventId
+      // Events – eventAdd and eventEdit must come before eventDetail,
+      // so /events/add isn't matched by /events/:eventId
       GoRoute(
         path: AppRoutes.eventAdd,
         pageBuilder: (_, state) => _slidePage(
@@ -269,27 +341,39 @@ GoRouter appRouter(AppRouterRef ref) {
   );
 }
 
-// Provider stanu auth dla routera
+// Auth state provider for the router
 final _authStateProvider = StreamProvider<User?>(
   (ref) => FirebaseAuth.instance.authStateChanges(),
 );
 
-// Minimalny czas wyświetlania splash screena
+// Minimum splash screen display time
 final _splashTimerProvider = FutureProvider<void>(
   (ref) => Future.delayed(const Duration(seconds: 5)),
 );
 
-// Gotowość splash screena — bool zmienia się tylko raz (false→true),
-// więc router nie reaguje na kolejne aktualizacje zwierząt/wydarzeń.
+// Monotonic flag – once set to true, never goes back to false.
+// Prevents the case where the provider briefly returns false after sign-in
+// (e.g. the profile is null for a split second) and the router mistakenly
+// sends the user back to the splash.
+bool _splashEverDone = false;
+
 final _splashDoneProvider = Provider<bool>((ref) {
+  if (_splashEverDone) return true;
+
   final authState = ref.watch(_authStateProvider);
   final timerState = ref.watch(_splashTimerProvider);
   final isLoggedIn = authState.valueOrNull != null;
   final pets = ref.watch(petsStreamProvider);
-  final events = ref.watch(upcomingEventsProvider);
+  final events = ref.watch(recentVisibleEventsProvider);
   final onboarding = ref.watch(onboardingDoneProvider);
+  final profile = ref.watch(currentUserProfileProvider);
   final petsReady = !isLoggedIn || pets.hasValue || pets.hasError;
   final eventsReady = !isLoggedIn || events.hasValue || events.hasError;
   final onboardingReady = onboarding.hasValue || onboarding.hasError;
-  return !authState.isLoading && timerState.hasValue && petsReady && eventsReady && onboardingReady;
+  final profileLoaded = profile.hasValue && profile.valueOrNull != null;
+  final profileReady = !isLoggedIn || profileLoaded || profile.hasError || timerState.hasValue;
+
+  final done = !authState.isLoading && timerState.hasValue && petsReady && eventsReady && onboardingReady && profileReady;
+  if (done) _splashEverDone = true;
+  return done;
 });

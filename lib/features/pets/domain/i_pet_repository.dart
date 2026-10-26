@@ -5,6 +5,7 @@ import 'pet_species.dart';
 abstract class IPetRepository {
   Stream<List<Pet>> watchPets();
   Stream<Pet?> watchPet(String petId);
+  Stream<List<Pet>> watchPendingInvites();
 
   Future<Pet> addPet({
     required String name,
@@ -17,6 +18,7 @@ abstract class IPetRepository {
     String? coatType,
     String? distinguishingMarks,
     String? chipNumber,
+    String? registryLink,
     Map<String, dynamic> extraFields,
   });
 
@@ -24,5 +26,7 @@ abstract class IPetRepository {
   Future<void> deletePet(String petId);
   Future<void> leavePet(String petId);
   Future<void> sharePet(String petId, String email);
-  Future<void> markNotificationRead(String docId);
+  Future<void> acceptInvite(String petId);
+  Future<void> declineInvite(String petId);
+  Future<void> cancelInvites(String petId);
 }

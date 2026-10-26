@@ -16,6 +16,7 @@
   "commonNo": "No",
   "commonLoading": "Loading...",
   "commonError": "An error occurred",
+  "commonSavedOffline": "Saved on this device – syncing with the server.",
   "commonRetry": "Retry",
   "commonClose": "Close",
   "commonConfirmDelete": "Are you sure you want to delete?",
@@ -38,7 +39,7 @@
   "authLoginLink": "Sign in",
   "authLogout": "Sign Out",
   "authForgotPassword": "Forgot password?",
-  "authResetPasswordButton": "Send reset link",
+  "authResetPasswordButton": "Send link",
   "authResetPasswordSent": "Password reset e-mail sent.",
   "authErrorInvalidEmail": "Invalid e-mail address.",
   "authErrorWeakPassword": "Password must be at least 6 characters.",
@@ -48,6 +49,14 @@
   "authErrorGeneric": "Authentication error. Please try again.",
   "authOrSeparator": "or",
   "authContinueWithGoogle": "Continue with Google",
+  "authLinkAccountTitle": "Link accounts",
+  "authLinkAccountBody": "An account with {email} already exists. Enter your password to link it with your Google account.",
+  "@authLinkAccountBody": {
+    "placeholders": {
+      "email": { "type": "String" }
+    }
+  },
+  "authLinkAccountButton": "Link",
   "authTooManyAttemptsBlocked": "Access temporarily blocked by server. Try again in a few minutes.",
   "authTooManyAttemptsSecs": "Too many attempts. Try again in {secs}s.",
   "@authTooManyAttemptsSecs": {
@@ -79,11 +88,14 @@
   "petFieldCoatType": "Coat type",
   "petFieldDistinguishingMarks": "Distinguishing marks",
   "petFieldChipNumber": "Microchip number",
+  "petFieldRegistryLink": "Pet link",
   "petFieldPhoto": "Photo",
   "petSpeciesCat": "Cat",
   "petSpeciesDog": "Dog",
   "petSpeciesRabbit": "Rabbit",
   "petSpeciesHamster": "Hamster",
+  "petSpeciesFish": "Fish",
+  "petSpeciesOther": "Other",
   "petScanChip": "Scan QR code",
   "petChangePhoto": "Change photo",
   "petAddPhoto": "Add photo",
@@ -102,13 +114,48 @@
     }
   },
   "petCopied": "Copied",
-  "petSharedSuccess": "Pet has been shared.",
+  "petSharedSuccess": "Invitation sent. The pet will appear for the other person once they accept.",
   "petShareTitle": "Share pet",
   "petShareEmailRequired": "Enter an e-mail address",
   "petShareButton": "Share",
   "petInviteTitle": "Pet invitation",
+  "petInviteBody": "You've been invited to co-care for a pet: {petName}",
+  "@petInviteBody": {
+    "placeholders": {
+      "petName": { "type": "String" }
+    }
+  },
+  "petInviteBodyFrom": "{email} invited you to co-care for a pet: {petName}",
+  "@petInviteBodyFrom": {
+    "placeholders": {
+      "email": { "type": "String" },
+      "petName": { "type": "String" }
+    }
+  },
+  "petEventsEmpty": "No events yet. Add the first one with \"Add Event\".",
+  "petSharedBadge": "Shared care · {count, plural, =1{1 person} other{{count} people}}",
+  "@petSharedBadge": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "petShareHint": "The person needs a FurryDiary account. The pet appears for them once they accept the invitation.",
+  "petPendingInvites": "Pending invitations: {count}",
+  "@petPendingInvites": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "petCancelInvites": "Cancel invitations",
+  "petShareTooMany": "Too many invitations sent today. Try again tomorrow.",
+  "weightErrorRequired": "Enter the weight, e.g. 12.5",
+  "weightErrorInvalid": "Enter a number above 0 and at most 200",
+  "weightEditTitle": "Edit measurement",
+  "settingsNotificationsOn": "On",
+  "settingsNotificationsOff": "Off – tap to enable",
   "petInviteAccept": "Accept",
   "petInviteReject": "Decline",
+  "petUnavailable": "This pet is no longer available to you.",
   "photoPickerCamera": "Camera",
   "photoPickerGallery": "Gallery",
   "photoPickerCrop": "Crop photo",
@@ -128,6 +175,9 @@
   },
   "petAgeAnd": "and",
 
+  "notificationsDisabledTitle": "Notifications disabled",
+  "notificationsDisabledBody": "Notifications are turned off in system settings. To receive event reminders, enable them in the app settings.",
+  "notificationsOpenSettings": "Open settings",
   "notificationNewPetTitle": "New pet!",
   "notificationNewPetBody": "{fromEmail} shared a pet with you: {petName}",
   "@notificationNewPetBody": {
@@ -143,6 +193,7 @@
   "eventsOverdue": "Overdue",
   "eventsPast": "History",
   "eventsEmpty": "No events for this day.",
+  "calendarNoEventsInMonth": "No events this month.",
   "eventsAddButton": "Add Event",
   "eventFormAddTitle": "New Event",
   "eventFormEditTitle": "Edit Event",
@@ -170,6 +221,8 @@
   "eventTypeOther": "Other",
   "eventIsDone": "Mark as done",
   "eventMarkUndone": "Mark as undone",
+  "eventChangeDoneTime": "Change completion time",
+  "eventDoneAtFuture": "The completion time can't be in the future",
   "eventDeleteSeries": "Delete entire series",
   "eventDeleteOccurrence": "Delete this occurrence",
   "eventDeleteFromHere": "Delete this and future occurrences",
@@ -182,14 +235,14 @@
   "chipScannerOpenSettings": "Open settings",
 
   "recurrenceRepeat": "Repeat",
-  "recurrenceType": "Type:",
+  "recurrenceType": "Repeat type",
   "recurrenceAfterDone": "After done",
   "recurrenceFixed": "Fixed schedule",
-  "recurrenceAfterDoneDesc": "Next event scheduled from when marked as done",
+  "recurrenceAfterDoneDesc": "Next event scheduled from when it was done",
   "recurrenceFixedDesc": "Next event scheduled from the original date",
-  "recurrenceEvery": "Every:",
+  "recurrenceEvery": "Every",
   "recurrenceCustom": "Custom",
-  "recurrenceSeriesEnd": "Series end:",
+  "recurrenceSeriesEnd": "Series end",
   "recurrenceSeriesEndDate": "Series end date",
   "recurrenceNoEnd": "No end",
   "recurrenceClearEndDate": "Clear end date",
@@ -198,6 +251,29 @@
   "recurrenceUnitWeeks": "weeks",
   "recurrenceUnitMonths": "months",
   "recurrenceUnitYears": "years",
+  "recurrenceEveryHours": "{count, plural, =1{Every hour} other{Every {count} hours}}",
+  "@recurrenceEveryHours": {"placeholders": {"count": {"type": "int"}}},
+  "recurrenceEveryDays": "{count, plural, =1{Daily} other{Every {count} days}}",
+  "@recurrenceEveryDays": {"placeholders": {"count": {"type": "int"}}},
+  "recurrenceEveryWeeks": "{count, plural, =1{Weekly} other{Every {count} weeks}}",
+  "@recurrenceEveryWeeks": {"placeholders": {"count": {"type": "int"}}},
+  "recurrenceEveryMonths": "{count, plural, =1{Monthly} other{Every {count} months}}",
+  "@recurrenceEveryMonths": {"placeholders": {"count": {"type": "int"}}},
+  "recurrenceEveryYears": "{count, plural, =1{Yearly} other{Every {count} years}}",
+  "@recurrenceEveryYears": {"placeholders": {"count": {"type": "int"}}},
+  "recurrenceUntilDate": "until {date}",
+  "@recurrenceUntilDate": {"placeholders": {"date": {"type": "String"}}},
+  "recurrencePresetHours": "{hours} hrs\n({perDay}×/day)",
+  "@recurrencePresetHours": {"placeholders": {"hours": {"type": "int"}, "perDay": {"type": "int"}}},
+  "recurrencePresetDays": "{count, plural, =1{1 day} other{{count} days}}",
+  "@recurrencePresetDays": {"placeholders": {"count": {"type": "int"}}},
+  "recurrencePresetWeeks": "{count, plural, =1{1 week} other{{count} weeks}}",
+  "@recurrencePresetWeeks": {"placeholders": {"count": {"type": "int"}}},
+  "recurrencePresetMonths": "{count, plural, =1{1 month} other{{count} months}}",
+  "@recurrencePresetMonths": {"placeholders": {"count": {"type": "int"}}},
+  "recurrencePresetYears": "{count, plural, =1{1 year} other{{count} years}}",
+  "@recurrencePresetYears": {"placeholders": {"count": {"type": "int"}}},
+  "notificationChannelDescription": "Vet visit and medication reminders",
 
   "chipScannerTitle": "Scan Chip QR Code",
   "chipScannerHint": "Point the camera at the QR code on the microchip document.",
@@ -223,9 +299,16 @@
   "adminUsersSection": "USERS",
   "adminRoleAdmin": "Admin",
   "adminRoleUser": "User",
+  "adminUserDeleteTitle": "Delete user",
+  "adminUserDeleteConfirm": "Are you sure you want to delete user {email}? All their data (pets, events) will be permanently removed.",
+  "@adminUserDeleteConfirm": {
+    "placeholders": {
+      "email": { "type": "String" }
+    }
+  },
   "adminProductsEmpty": "No products",
   "adminProductDeleteTitle": "Delete product?",
-  "adminProductAddTitle": "Add product — {type}",
+  "adminProductAddTitle": "Add product – {type}",
   "@adminProductAddTitle": {
     "placeholders": {
       "type": { "type": "String" }
@@ -248,23 +331,31 @@
 
   "settingsTitle": "Settings",
   "settingsLanguage": "Language",
+  "settingsTheme": "Theme",
+  "settingsThemeSystem": "System",
+  "settingsThemeLight": "Light",
+  "settingsThemeDark": "Dark",
   "settingsNotifications": "Notifications",
   "settingsNotificationsEnabled": "Enable notifications",
   "settingsAccount": "Account",
   "settingsPrivacyPolicy": "Privacy Policy",
   "settingsAppVersion": "App version",
+  "settingsResetOnboarding": "Reset onboarding",
+  "settingsDeleteAccount": "Delete account",
+  "settingsDeleteAccountTitle": "Delete your account?",
+  "settingsDeleteAccountBody": "Your account will be permanently deleted together with your personal events and the pets you care for alone (with their events, weights and photos). You will be removed from shared pets – they stay with the other caregivers. This cannot be undone.",
+  "settingsDeleteAccountConfirm": "Delete forever",
+  "settingsDeleteAccountPasswordHint": "Enter your password to confirm.",
+  "settingsDeleteAccountGoogleHint": "After confirming, choose your Google account again.",
+  "settingsAccountDeleted": "Your account has been deleted.",
   "formValidationRequired": "Please fill in all required fields",
   "formFieldRequired": "This field is required",
 
   "onboardingStep1Title": "Choose your language",
   "onboardingStep1Subtitle": "Choose the language you want to use in the app.",
-  "onboardingStep2Title": "Stay up to date",
-  "onboardingStep2Subtitle": "Allow notifications so we can remind you about upcoming events for your pets.",
-  "onboardingStep2Allow": "Allow notifications",
-  "onboardingStep2Allowed": "Notifications enabled",
-  "onboardingStep2Denied": "Notifications blocked. You can enable them in system settings.",
-  "onboardingStep3Title": "Add your first pet",
-  "onboardingStep3Subtitle": "Start by adding a pet you care for.",
+  "onboardingStep2Title": "Add your first pet",
+  "onboardingStep2Subtitle": "Start by adding a pet you care for.",
+  "notificationsBlocked": "Notifications blocked. You can enable them in system settings.",
   "petAddButton": "Add pet",
   "onboardingNext": "Next",
   "onboardingSkip": "Skip",
@@ -274,8 +365,62 @@
   "verifyEmailBody": "We sent a verification link to the address below. Click it to activate your account.",
   "verifyEmailResend": "Resend e-mail",
   "verifyEmailResent": "E-mail sent!",
-  "verifyEmailCheck": "I've confirmed — continue",
+  "verifyEmailCheck": "I've confirmed – continue",
   "verifyEmailNotVerified": "Your e-mail has not been confirmed yet.",
   "verifyEmailLogout": "Use a different account",
-  "verifyEmailSpamHint": "Not received? Check your spam/junk folder."
+  "verifyEmailSpamHint": "Not received? Check your spam/junk folder.",
+
+  "homeGreeting": "Hello!",
+  "homeTodoTitle": "To do",
+  "homeStatOverdue": "overdue",
+  "homeStatToday": "today",
+  "homeStatWeek": "next 7 days",
+  "eventOverdueDays": "{count, plural, =1{1 day overdue} other{{count} days overdue}}",
+  "@eventOverdueDays": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "petsCount": "{count, plural, =1{1 pet} other{{count} pets}}",
+  "@petsCount": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "petsWithOverdue": "{count} with overdue tasks",
+  "@petsWithOverdue": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "petOverdueBadge": "overdue",
+  "petMoreActions": "More",
+  "petFormDetails": "Details",
+  "petFormOptional": "(optional)",
+  "weightSincePrevious": "{delta} kg since last",
+  "@weightSincePrevious": {
+    "placeholders": {
+      "delta": { "type": "String" }
+    }
+  },
+  "weightFirstMeasurement": "first",
+  "weightRange3m": "3M",
+  "weightRange6m": "6M",
+  "weightRange1y": "1Y",
+  "weightReminder": "{days, plural, =1{Last weighed 1 day ago. Time for a new measurement?} other{Last weighed {days} days ago. Time for a new measurement?}}",
+  "@weightReminder": {
+    "placeholders": {
+      "days": { "type": "int" }
+    }
+  },
+  "weightMeasurements": "Measurements",
+  "calendarFreeDay": "Free day",
+  "calendarOverdueShortcut": "{count, plural, =1{1 overdue task} other{{count} overdue tasks}}",
+  "@calendarOverdueShortcut": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "settingsPreferences": "Preferences",
+  "settingsMore": "More"
 }

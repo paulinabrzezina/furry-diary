@@ -8,32 +8,241 @@ service cloud.firestore {
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
     }
 
-    // Profil użytkownika — właściciel czyta/pisze swój dokument i podkolekcje
+    // Lista właścicieli zwierzaka (źródło prawdy o dostępie do jego danych)
+    function petOwners(petId) {
+      return get(/databases/$(database)/documents/pets/$(petId)).data.ownerIds;
+    }
+
+    // Czy bieżący użytkownik jest właścicielem zwierzaka.
+    // exists() zabezpiecza przed błędem ewaluacji reguły, gdy dokument zwierzaka
+    // nie istnieje (osierocone wydarzenie) — zwraca wtedy czyste false.
+    function ownsPet(petId) {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/pets/$(petId))
+        && request.auth.uid in petOwners(petId);
+    }
+
+    // Profil użytkownika. Pole `role` NIE jest edytowalne z klienta — ochrona
+    // przed eskalacją uprawnień do admina (isAdmin() czyta to pole). Rolę może
+    // zmienić wyłącznie istniejący admin.
     match /users/{userId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
-      // Admin może czytać wszystkich użytkowników i zmieniać rolę
+      // Właściciel czyta swój profil
+      allow read: if request.auth != null && request.auth.uid == userId;
+      // Tworzenie własnego profilu — rola wymuszona na 'user'
+      allow create: if request.auth != null && request.auth.uid == userId
+        && request.resource.data.role == 'user'
+        && notDeleted(userId);
+      // Aktualizacja własnego profilu (np. fcmTokens, flagi) — bez zmiany roli
+      allow update: if request.auth != null && request.auth.uid == userId
+        && request.resource.data.role == resource.data.get('role', 'user');
+      // Usunięcie własnego konta
+      allow delete: if request.auth != null && request.auth.uid == userId;
+
+      // Admin: odczyt wszystkich użytkowników, zmiana WYŁĄCZNIE pola role, usuwanie
       allow read: if isAdmin();
-      allow update: if isAdmin() && request.resource.data.keys().hasOnly(['role']);
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role']);
+      allow delete: if isAdmin();
     }
 
-    // Podkolekcje użytkownika (events, weights, notifications) — tylko właściciel
+    // Podkolekcje użytkownika (events, weights, notifications) — właściciel lub admin
     match /users/{userId}/{collection}/{docId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      allow read, write: if request.auth != null && request.auth.uid == userId
+        && collection != 'authLog';
+      allow read: if isAdmin();
+      allow write: if isAdmin() && collection != 'authLog';
     }
 
-    // Top-level kolekcja zwierząt — dostęp dla współwłaścicieli
+    // Sign-in audit log: append-only — neither the user nor an admin can
+    // rewrite or erase it.
+    match /users/{userId}/authLog/{docId} {
+      allow create: if request.auth != null && request.auth.uid == userId
+        && notDeleted(userId);
+      allow read: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // Written by the deleteAccount function. A deleted account's still-valid
+    // ID token (up to 1 h) must not recreate its profile or auth log.
+    function notDeleted(uid) {
+      return !exists(/databases/$(database)/documents/deletedUsers/$(uid));
+    }
+
+    // Wydarzenia — współdzielona kolekcja top-level. Autoryzacja przez dokument
+    // zwierzaka: każdy właściciel zwierzaka czyta i EDYTUJE wydarzenia tego
+    // zwierzaka. Wydarzenia prywatne (bez petId) — tylko twórca.
+    match /events/{eventId} {
+      allow read, write: if isAdmin();
+
+      // Odczyt: viewerIds (sprawdzane PIERWSZE → short-circuit, bez get(pets),
+      // więc strumień nie wywraca się na usuniętym zwierzaku) LUB właściciel
+      // zwierzaka (potrzebne przy acceptInvite, gdy nowy współwłaściciel czyta
+      // wydarzenia zwierzaka, zanim trafi do ich viewerIds). viewerIds jest
+      // walidowane przy zapisie do podzbioru ownerIds, więc oba człony bezpieczne.
+      allow read: if request.auth != null && (
+        request.auth.uid in resource.data.get('viewerIds', []) ||
+        (resource.data.petId != null && ownsPet(resource.data.petId))
+      );
+
+      // Tworzenie: autor = zalogowany użytkownik (brak fałszowania autorstwa);
+      // dla wydarzenia zwierzaka twórca musi być właścicielem, a viewerIds może
+      // zawierać wyłącznie właścicieli; dla prywatnego viewerIds = [autor].
+      allow create: if request.auth != null
+        && request.resource.data.userId == request.auth.uid
+        && (
+          (request.resource.data.petId == null &&
+            request.resource.data.viewerIds == [request.auth.uid]) ||
+          (request.resource.data.petId != null &&
+            ownsPet(request.resource.data.petId) &&
+            request.resource.data.viewerIds.hasOnly(petOwners(request.resource.data.petId)))
+        );
+
+      // Aktualizacja: autoryzacja do edycji istniejącego wydarzenia; userId
+      // niezmienny; stan docelowy spójny i autoryzowany (petId można zmienić,
+      // ale tylko między zwierzakami, których jest się właścicielem).
+      allow update: if request.auth != null
+        && request.resource.data.userId == resource.data.userId
+        && (
+          (resource.data.petId == null && request.auth.uid == resource.data.userId) ||
+          (resource.data.petId != null && ownsPet(resource.data.petId))
+        )
+        && (
+          (request.resource.data.petId == null &&
+            request.resource.data.viewerIds == [request.resource.data.userId]) ||
+          (request.resource.data.petId != null &&
+            ownsPet(request.resource.data.petId) &&
+            request.resource.data.viewerIds.hasOnly(petOwners(request.resource.data.petId))) ||
+          // A write that touches neither petId nor viewerIds (markAsDone,
+          // completions, notes...) must not fail just because viewerIds still
+          // holds someone who has left the pet — it widens nobody's access.
+          // The stale entry is cleaned up by the onPetOwnersChanged function.
+          (resource.data.petId != null &&
+            !request.resource.data.diff(resource.data).affectedKeys()
+              .hasAny(['petId', 'viewerIds']))
+        );
+
+      // Usuwanie: viewerIds (pozwala usunąć też osierocone wydarzenie po
+      // usuniętym zwierzaku) LUB właściciel zwierzaka.
+      allow delete: if request.auth != null && (
+        request.auth.uid in resource.data.get('viewerIds', []) ||
+        (resource.data.petId != null && ownsPet(resource.data.petId))
+      );
+    }
+
+    // Wagi — współdzielona kolekcja top-level. Zawsze przypisane do zwierzaka;
+    // autoryzacja przez jego ownerIds (czyta i edytuje każdy współwłaściciel).
+    match /weights/{weightId} {
+      allow read, write: if isAdmin();
+
+      allow read: if request.auth != null && ownsPet(resource.data.petId);
+
+      // Tworzenie: autor = zalogowany użytkownik, właściciel zwierzaka
+      allow create: if request.auth != null
+        && request.resource.data.userId == request.auth.uid
+        && ownsPet(request.resource.data.petId);
+
+      // Aktualizacja: właściciel; petId i userId niezmienne
+      allow update: if request.auth != null
+        && ownsPet(resource.data.petId)
+        && request.resource.data.petId == resource.data.petId
+        && request.resource.data.userId == resource.data.userId;
+
+      // Usuwanie: właściciel zwierzaka
+      allow delete: if request.auth != null && ownsPet(resource.data.petId);
+    }
+
+    // Top-level kolekcja zwierząt — dostęp dla współwłaścicieli lub admina
     match /pets/{petId} {
-      // Czytać może każdy zalogowany użytkownik będący w ownerIds
-      allow read: if request.auth != null &&
-        request.auth.uid in resource.data.ownerIds;
+      allow read, write, delete: if isAdmin();
 
-      // Tworzyć może zalogowany użytkownik, jeśli siebie dodaje jako właściciela
-      allow create: if request.auth != null &&
-        request.auth.uid in request.resource.data.ownerIds;
+      // Czytać może właściciel oraz użytkownik z oczekującym zaproszeniem
+      allow read: if request.auth != null && (
+        request.auth.uid in resource.data.ownerIds ||
+        request.auth.uid in resource.data.get('invitedIds', [])
+      );
 
-      // Aktualizować może zalogowany użytkownik będący w ownerIds
-      allow update: if request.auth != null &&
-        request.auth.uid in resource.data.ownerIds;
+      // Create: the caller is the ONLY owner, nobody is invited yet, and the
+      // fields the app parses are well-formed. Previously anyone could create
+      // a pet with a stranger in ownerIds/invitedIds — forcing content onto
+      // their account (a malformed doc even broke their pet list).
+      allow create: if request.auth != null
+        && request.resource.data.ownerIds == [request.auth.uid]
+        && request.resource.data.get('invitedIds', []).size() == 0
+        && request.resource.data.userId == request.auth.uid
+        && !('inviters' in request.resource.data)
+        && validPetFields(request.resource.data);
+
+      // Owner update: nobody is added from the client (invites go through the
+      // invitePetCoOwner function, Admin SDK). An owner may remove only
+      // THEMSELVES (leave) — not kick co-owners — and never leave the pet
+      // without owners; pending invites may only be withdrawn. Creator
+      // (userId) is immutable.
+      allow update: if request.auth != null
+        && request.auth.uid in resource.data.ownerIds
+        && (request.resource.data.ownerIds == resource.data.ownerIds ||
+            request.resource.data.ownerIds.toSet() ==
+              resource.data.ownerIds.toSet()
+                .difference([request.auth.uid].toSet()))
+        && request.resource.data.ownerIds.size() > 0
+        && resource.data.get('invitedIds', [])
+             .hasAll(request.resource.data.get('invitedIds', []))
+        && request.resource.data.get('userId', null) ==
+             resource.data.get('userId', null)
+        // inviters (who invited whom) is written by the server; owners may
+        // only drop entries (cancelled invitations)
+        && invitersOnlyShrink()
+        && validPetFields(request.resource.data);
+
+      // Zaproszony użytkownik akceptuje — przenosi siebie z invitedIds do ownerIds.
+      // Może zmienić tylko te dwa pola i dodać do ownerIds wyłącznie siebie.
+      allow update: if request.auth != null
+        && request.auth.uid in resource.data.get('invitedIds', [])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ownerIds', 'invitedIds', 'inviters'])
+        && invitersOnlyOwnEntryRemoved()
+        && request.auth.uid in request.resource.data.ownerIds
+        && !(request.auth.uid in request.resource.data.get('invitedIds', []))
+        && request.resource.data.ownerIds.hasAll(resource.data.ownerIds)
+        && request.resource.data.ownerIds.size() == resource.data.ownerIds.size() + 1
+        // …and leaves the OTHER invitees untouched (an invitee could replace
+        // the list with an accomplice, who then joined without consent).
+        && invitedWithoutCaller();
+
+      // Zaproszony użytkownik odrzuca — usuwa siebie z invitedIds, ownerIds bez zmian.
+      allow update: if request.auth != null
+        && request.auth.uid in resource.data.get('invitedIds', [])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['invitedIds', 'inviters'])
+        && invitersOnlyOwnEntryRemoved()
+        && !(request.auth.uid in request.resource.data.get('invitedIds', []))
+        && request.resource.data.ownerIds == resource.data.ownerIds
+        && invitedWithoutCaller();
+
+      // inviters may lose entries but never gain or change one.
+      function invitersOnlyShrink() {
+        let d = request.resource.data.get('inviters', {})
+          .diff(resource.data.get('inviters', {}));
+        return d.addedKeys().size() == 0 && d.changedKeys().size() == 0;
+      }
+
+      // An invitee answering may drop their own inviters entry, nothing else.
+      function invitersOnlyOwnEntryRemoved() {
+        let d = request.resource.data.get('inviters', {})
+          .diff(resource.data.get('inviters', {}));
+        return d.affectedKeys().hasOnly([request.auth.uid])
+          && d.addedKeys().size() == 0 && d.changedKeys().size() == 0;
+      }
+
+      // New invitedIds == old invitedIds minus the caller (nothing else changed).
+      function invitedWithoutCaller() {
+        return request.resource.data.get('invitedIds', []).toSet() ==
+          resource.data.get('invitedIds', []).toSet()
+            .difference([request.auth.uid].toSet());
+      }
+
+      // Fields the app parses without null checks (Pet.fromFirestore).
+      function validPetFields(data) {
+        return data.name is string && data.name.size() > 0
+          && data.name.size() <= 100
+          && data.userId is string;
+      }
 
       // Usuwać może zalogowany użytkownik będący w ownerIds
       allow delete: if request.auth != null &&

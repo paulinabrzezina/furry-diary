@@ -31,12 +31,7 @@ void main() {
     notifications = MockNotificationService();
     when(() => notifications.cancelNotification(any()))
         .thenAnswer((_) async {});
-    when(() => notifications.scheduleEventReminder(
-          id: any(named: 'id'),
-          title: any(named: 'title'),
-          body: any(named: 'body'),
-          scheduledAt: any(named: 'scheduledAt'),
-        )).thenAnswer((_) async {});
+    when(() => notifications.ensurePermission()).thenAnswer((_) async => true);
 
     repo = EventRepository(
       notificationService: notifications,
@@ -47,10 +42,8 @@ void main() {
 
   // ── helpers ────────────────────────────────────────────────────────────────
 
-  CollectionReference<Map<String, dynamic>> eventsCol() => firestore
-      .collection(AppConstants.usersCollection)
-      .doc(uid)
-      .collection(AppConstants.eventsCollection);
+  CollectionReference<Map<String, dynamic>> eventsCol() =>
+      firestore.collection(AppConstants.eventsCollection);
 
   Future<void> seedEvent(PetEvent event) async {
     await eventsCol().doc(event.id).set(event.toFirestore());
@@ -189,9 +182,52 @@ void main() {
       await repo.updateEvent(base.copyWith(disease: 'Rabies'));
       expect((await readData(base.id))['disease'], 'Rabies');
     });
+
+    test('clears the reminder', () async {
+      final withReminder = base.copyWith(reminderMinutes: 60);
+      await seedEvent(withReminder);
+      await repo.updateEvent(withReminder.copyWith(reminderMinutes: null));
+      expect((await readData(base.id))['reminderMinutes'], isNull);
+    });
+
+    test('keeps changes a co-owner made while the form was open', () async {
+      // Co-owner ticks the event and cuts the series meanwhile.
+      await eventsCol().doc(base.id).update({
+        'isDone': true,
+        'recurrenceCompletions': ['2025-04-10'],
+      });
+      await repo.updateEvent(base.copyWith(title: 'Edited'), original: base);
+
+      final data = await readData(base.id);
+      expect(data['title'], 'Edited');
+      expect(data['isDone'], isTrue);
+      expect(data['recurrenceCompletions'], ['2025-04-10']);
+    });
+
+    test('with original: an unchanged recurrence keeps a newer end date',
+        () async {
+      final tmpl = baseEvent(
+        id: 'tmpl-2',
+        isTemplate: true,
+        recurrence: const RecurrenceConfig(
+          type: RecurrenceType.fixed,
+          interval: 1,
+          unit: RecurrenceUnit.days,
+        ),
+      );
+      await seedEvent(tmpl);
+      // "Delete from here" by a co-owner while the form was open.
+      await repo.deleteSeriesFromDate(tmpl.id, DateTime(2025, 5, 1, 9));
+
+      await repo.updateEvent(tmpl.copyWith(title: 'Edited'), original: tmpl);
+
+      final data = await readData(tmpl.id);
+      expect(data['title'], 'Edited');
+      expect((data['recurrence'] as Map)['endDate'], isNotNull);
+    });
   });
 
-  group('updateEvent — recurrence transitions', () {
+  group('updateEvent – recurrence transitions', () {
     test('fixed → afterDone clears exceptions and completions', () async {
       final tmpl = baseEvent(
         id: 'tmpl-1',
@@ -282,6 +318,61 @@ void main() {
 
       final all = await eventsCol().get();
       expect(all.docs.length, 2);
+    });
+
+    test('afterDone: tick, untick, tick leaves a single next occurrence',
+        () async {
+      final event = PetEvent(
+        id: 'evt-1',
+        userId: uid,
+        title: 'Monthly med',
+        type: EventType.medication,
+        dateTime: DateTime(2025, 4, 10),
+        recurrence: const RecurrenceConfig(
+          type: RecurrenceType.afterDone,
+          interval: 30,
+          unit: RecurrenceUnit.days,
+        ),
+      );
+      await seedEvent(event);
+      await repo.markAsDone(event);
+      final nextId = (await readData('evt-1'))['nextOccurrenceId'] as String;
+      expect((await eventsCol().doc(nextId).get()).exists, isTrue);
+
+      await repo.markAsUndone(event.copyWith(isDone: true));
+      expect((await eventsCol().doc(nextId).get()).exists, isFalse);
+      expect((await readData('evt-1')).containsKey('nextOccurrenceId'),
+          isFalse);
+
+      await repo.markAsDone(event);
+      expect((await eventsCol().get()).docs.length, 2);
+    });
+
+    test('afterDone: untick keeps a next occurrence that is already done',
+        () async {
+      final event = PetEvent(
+        id: 'evt-1',
+        userId: uid,
+        title: 'Monthly med',
+        type: EventType.medication,
+        dateTime: DateTime(2025, 4, 10),
+        recurrence: const RecurrenceConfig(
+          type: RecurrenceType.afterDone,
+          interval: 30,
+          unit: RecurrenceUnit.days,
+        ),
+      );
+      await seedEvent(event);
+      await repo.markAsDone(event);
+      final nextId = (await readData('evt-1'))['nextOccurrenceId'] as String;
+      await eventsCol().doc(nextId).update({'isDone': true});
+
+      await repo.markAsUndone(event.copyWith(isDone: true));
+      expect((await eventsCol().doc(nextId).get()).exists, isTrue);
+
+      // Ticking again reuses it instead of creating another one.
+      await repo.markAsDone(event);
+      expect((await eventsCol().get()).docs.length, 2);
     });
   });
 
@@ -408,7 +499,7 @@ void main() {
   // ── deleteSeriesFromDate ───────────────────────────────────────────────────
 
   group('deleteSeriesFromDate', () {
-    test('sets endDate to the day before the given date', () async {
+    test('cuts the series just before the given occurrence', () async {
       final tmpl = baseEvent(
         id: 'tmpl-1',
         isTemplate: true,
@@ -425,7 +516,148 @@ void main() {
       final data = await readData('tmpl-1');
       final endDate =
           (data['recurrence']['endDate'] as Timestamp).toDate();
-      expect(endDate, DateTime(2025, 6, 9));
+      expect(endDate, DateTime(2025, 6, 9, 23, 59, 59));
+      final rec = RecurrenceConfig.fromMap(
+          Map<String, dynamic>.from(data['recurrence'] as Map));
+      expect(rec.isAfterEnd(DateTime(2025, 6, 9, 23)), isFalse);
+      expect(rec.isAfterEnd(DateTime(2025, 6, 10)), isTrue);
+    });
+  });
+
+  // ── viewerIds ──────────────────────────────────────────────────────────────
+
+  Future<void> seedPet(String id, List<String> ownerIds) async {
+    await firestore
+        .collection(AppConstants.petsCollection)
+        .doc(id)
+        .set({'userId': ownerIds.first, 'ownerIds': ownerIds, 'name': 'Rex'});
+  }
+
+  group('viewerIds', () {
+    test('addEvent without a pet sets viewerIds to [creator]', () async {
+      final event = await repo.addEvent(
+        title: 'Personal',
+        type: EventType.other,
+        dateTime: DateTime(2025, 4, 10),
+      );
+      expect((await readData(event.id))['viewerIds'], [uid]);
+    });
+
+    test('addEvent for a pet copies the pet ownerIds into viewerIds', () async {
+      await seedPet('pet-1', [uid, 'co-owner']);
+      final event = await repo.addEvent(
+        title: 'Vet',
+        type: EventType.vet,
+        dateTime: DateTime(2025, 4, 10),
+        petId: 'pet-1',
+      );
+      expect(
+        (await readData(event.id))['viewerIds'],
+        containsAll([uid, 'co-owner']),
+      );
+    });
+
+    test('addEvent for a missing pet falls back to [creator]', () async {
+      final event = await repo.addEvent(
+        title: 'Vet',
+        type: EventType.vet,
+        dateTime: DateTime(2025, 4, 10),
+        petId: 'ghost-pet',
+      );
+      expect((await readData(event.id))['viewerIds'], [uid]);
+    });
+
+    test('updateEvent refreshes viewerIds from the current pet owners',
+        () async {
+      await seedPet('pet-1', [uid]);
+      final event = await repo.addEvent(
+        title: 'Vet',
+        type: EventType.vet,
+        dateTime: DateTime(2025, 4, 10),
+        petId: 'pet-1',
+      );
+      // A new co-owner joins the pet.
+      await seedPet('pet-1', [uid, 'co-owner']);
+
+      await repo.updateEvent(event.copyWith(title: 'Vet v2'));
+
+      expect(
+        (await readData(event.id))['viewerIds'],
+        containsAll([uid, 'co-owner']),
+      );
+    });
+
+  });
+
+  // ── queries feeding the views (after the pagination refactor) ────────────────
+
+  Future<void> seedRawEvent(
+    String id, {
+    required String userId,
+    List<String>? viewerIds,
+    String? petId,
+    DateTime? dateTime,
+    bool isTemplate = false,
+  }) async {
+    await eventsCol().doc(id).set({
+      'userId': userId,
+      'title': id,
+      'type': 'vet',
+      'dateTime': Timestamp.fromDate(dateTime ?? DateTime.now()),
+      'viewerIds': viewerIds ?? [userId],
+      'petId': petId,
+      'isTemplate': isTemplate,
+    });
+  }
+
+  group('watchRecentVisible', () {
+    test('zwraca tylko widoczne wydarzenia z okna (po viewerIds i dacie)',
+        () async {
+      final now = DateTime.now();
+      await seedRawEvent('recent', userId: uid, dateTime: now);
+      await seedRawEvent('old', userId: uid,
+          dateTime: now.subtract(const Duration(days: 200)));
+      await seedRawEvent('theirs', userId: 'other', viewerIds: ['other'],
+          dateTime: now);
+
+      final visible = await repo.watchRecentVisible().first;
+      expect(visible.map((e) => e.id), ['recent']);
+    });
+  });
+
+  group('watchTemplates', () {
+    test('zwraca tylko moje szablony', () async {
+      await seedRawEvent('tmpl', userId: uid, isTemplate: true);
+      await seedRawEvent('regular', userId: uid, isTemplate: false);
+      await seedRawEvent('theirs-tmpl', userId: 'other', viewerIds: ['other'],
+          isTemplate: true);
+
+      final templates = await repo.watchTemplates().first;
+      expect(templates.map((e) => e.id), ['tmpl']);
+    });
+  });
+
+  group('watchEventsForMonth', () {
+    test('zwraca moje nie-szablonowe wydarzenia danego miesiąca', () async {
+      await seedRawEvent('in', userId: uid, dateTime: DateTime(2025, 4, 15));
+      await seedRawEvent('tmpl', userId: uid, dateTime: DateTime(2025, 4, 20),
+          isTemplate: true);
+      await seedRawEvent('other-month', userId: uid,
+          dateTime: DateTime(2025, 5, 1));
+
+      final april = await repo.watchEventsForMonth(2025, 4).first;
+      expect(april.map((e) => e.id), ['in']);
+    });
+  });
+
+  group('watchEventsForPet', () {
+    test('zwraca wszystkie wydarzenia zwierzaka (zwykłe + szablony)', () async {
+      await seedRawEvent('e1', userId: uid, petId: 'pet-1');
+      await seedRawEvent('t1', userId: uid, petId: 'pet-1', isTemplate: true);
+      await seedRawEvent('other-pet', userId: uid, petId: 'pet-2');
+
+      final forPet = await repo.watchEventsForPet('pet-1').first;
+      expect(forPet.map((e) => e.id).toSet(), {'e1', 't1'});
     });
   });
 }

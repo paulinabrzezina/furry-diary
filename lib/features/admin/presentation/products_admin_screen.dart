@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/save_with_timeout.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../shared/widgets/dialog_actions.dart';
 import '../../../shared/widgets/gradient_app_bar.dart';
+import '../../../shared/widgets/grouped_card.dart';
 import '../../../core/providers/user_provider.dart';
 import '../../events/domain/event_type.dart';
 import '../../products/domain/product_entry.dart';
@@ -23,7 +26,7 @@ class _ProductsAdminScreenState extends ConsumerState<ProductsAdminScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs;
 
-  // Zakładki: [leczenie+odrobaczanie, szczepienia]
+  // Tabs: [medication+deworming, vaccinations]
   static const _tabTypes = [EventType.medication, EventType.vaccination];
 
   static const _tabLists = [
@@ -47,9 +50,9 @@ class _ProductsAdminScreenState extends ConsumerState<ProductsAdminScreen>
   Widget build(BuildContext context) {
     final profile = ref.watch(currentUserProfileProvider).valueOrNull;
     if (profile == null || !profile.isAdmin) {
-      return Scaffold(
+      return const Scaffold(
         appBar: GradientAppBar(),
-        body: const Center(child: Icon(Icons.lock_outline, size: 48)),
+        body: Center(child: Icon(Icons.lock_outline, size: 48)),
       );
     }
 
@@ -74,7 +77,7 @@ class _ProductsAdminScreenState extends ConsumerState<ProductsAdminScreen>
       ),
       floatingActionButton: FloatingActionButton(
         onPressed: () {
-          // Dla wspólnej zakładki leki/odrobaczanie — zapisujemy jako medication
+          // For the shared medication/deworming tab – we save as medication
           final type = _tabTypes[_tabs.index];
           final repo = ref.read(adminRepositoryProvider);
           showDialog<void>(
@@ -88,7 +91,7 @@ class _ProductsAdminScreenState extends ConsumerState<ProductsAdminScreen>
   }
 }
 
-// ── Lista preparatów ──────────────────────────────────────────────────────────
+// ── Product list ──────────────────────────────────────────────────────────────
 
 class _ProductList extends ConsumerWidget {
   const _ProductList({required this.types});
@@ -106,33 +109,28 @@ class _ProductList extends ConsumerWidget {
         child: Text(
           l10n.adminProductsEmpty,
           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: Theme.of(context).colorScheme.outline,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
         ),
       );
     }
 
-    return ListView.separated(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      itemCount: items.length,
-      separatorBuilder: (_, __) => const Divider(height: 1),
-      itemBuilder: (_, i) {
-        final product = items[i];
-        return ListTile(
-          title: Text(product.name),
-          subtitle: product.disease?.isNotEmpty == true
-              ? Text(
-                  product.disease!,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.outline,
-                      ),
-                )
-              : null,
+    // Bottom padding keeps the last row clear of the FAB.
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(AppTheme.screenGutter, 16, AppTheme.screenGutter, 96),
+      children: [
+        GroupCard(children: [
+          for (final product in items)
+        GroupRow(
+          title: product.name,
+          subtitle: product.disease?.isNotEmpty == true ? product.disease : null,
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               IconButton(
-                icon: const Icon(Icons.edit_outlined, size: 20),
+                icon: Icon(Icons.edit_outlined,
+                    size: 20,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant),
                 onPressed: () => showDialog<void>(
                   context: context,
                   builder: (_) =>
@@ -162,13 +160,14 @@ class _ProductList extends ConsumerWidget {
               ),
             ],
           ),
-        );
-      },
+        ),
+        ]),
+      ],
     );
   }
 }
 
-// ── Dialog dodawania ──────────────────────────────────────────────────────────
+// ── Add dialog ────────────────────────────────────────────────────────────────
 
 class _AddProductDialog extends StatefulWidget {
   const _AddProductDialog({required this.type, required this.repo});
@@ -179,10 +178,10 @@ class _AddProductDialog extends StatefulWidget {
   State<_AddProductDialog> createState() => _AddProductDialogState();
 }
 
-class _AddProductDialogState extends State<_AddProductDialog> {
+class _AddProductDialogState extends State<_AddProductDialog>
+    with _ProductSaveMixin {
   final _nameCtrl = TextEditingController();
   final _diseaseCtrl = TextEditingController();
-  bool _loading = false;
 
   bool get _hasDisease => widget.type == EventType.vaccination;
 
@@ -230,12 +229,11 @@ class _AddProductDialogState extends State<_AddProductDialog> {
             final name = _nameCtrl.text.trim();
             if (name.isEmpty) return;
             setState(() => _loading = true);
-            await widget.repo.addProduct(
+            await _save(context, l10n, widget.repo.addProduct(
               name: name,
               type: widget.type,
               disease: _hasDisease ? _diseaseCtrl.text.trim() : null,
-            );
-            if (mounted) Navigator.pop(context);
+            ));
           },
         ),
       ],
@@ -243,7 +241,7 @@ class _AddProductDialogState extends State<_AddProductDialog> {
   }
 }
 
-// ── Dialog edycji ─────────────────────────────────────────────────────────────
+// ── Edit dialog ───────────────────────────────────────────────────────────────
 
 class _EditProductDialog extends StatefulWidget {
   const _EditProductDialog({required this.product, required this.repo});
@@ -254,10 +252,10 @@ class _EditProductDialog extends StatefulWidget {
   State<_EditProductDialog> createState() => _EditProductDialogState();
 }
 
-class _EditProductDialogState extends State<_EditProductDialog> {
+class _EditProductDialogState extends State<_EditProductDialog>
+    with _ProductSaveMixin {
   late final TextEditingController _nameCtrl;
   late final TextEditingController _diseaseCtrl;
-  bool _loading = false;
 
   bool get _hasDisease => widget.product.type == EventType.vaccination;
 
@@ -311,16 +309,38 @@ class _EditProductDialogState extends State<_EditProductDialog> {
             final name = _nameCtrl.text.trim();
             if (name.isEmpty) return;
             setState(() => _loading = true);
-            await widget.repo.updateProduct(ProductEntry(
+            await _save(context, l10n, widget.repo.updateProduct(ProductEntry(
               id: widget.product.id,
               name: name,
               type: widget.product.type,
               disease: _hasDisease ? _diseaseCtrl.text.trim() : null,
-            ));
-            if (mounted) Navigator.pop(context);
+            )));
           },
         ),
       ],
     );
+  }
+}
+
+/// Shared save flow of the product dialogs: closes on success, otherwise
+/// shows an error and re-enables the button. The spinner used to stay on
+/// forever when the write failed (no catch) or never got confirmed offline.
+mixin _ProductSaveMixin<T extends StatefulWidget> on State<T> {
+  bool _loading = false;
+
+  Future<void> _save(
+      BuildContext context, AppLocalizations l10n, Future<void> write) async {
+    try {
+      await saveWithTimeout(write);
+      if (context.mounted) Navigator.pop(context);
+    } catch (e) {
+      debugPrint('product save failed: $e');
+      if (!context.mounted) return;
+      setState(() => _loading = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(l10n.commonError),
+        behavior: SnackBarBehavior.floating,
+      ));
+    }
   }
 }

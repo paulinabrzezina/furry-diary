@@ -1,0 +1,21 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "events",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "viewerIds", "arrayConfig": "CONTAINS"},
+        {"fieldPath": "isTemplate", "order": "ASCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "events",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "viewerIds", "arrayConfig": "CONTAINS"},
+        {"fieldPath": "dateTime", "order": "ASCENDING"}
+      ]
+    }
+  ],
+  "fieldOverrides": []
+}

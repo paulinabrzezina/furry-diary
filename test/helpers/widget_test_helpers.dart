@@ -48,7 +48,9 @@ void stubAuthRepository(MockAuthRepository mock, {User? currentUser}) {
   when(() => mock.sendEmailVerification()).thenAnswer((_) async {});
   when(() => mock.reloadAndCheckVerified()).thenAnswer((_) async => false);
   when(() => mock.signOut()).thenAnswer((_) async {});
-  when(() => mock.logFailedAttempt(any())).thenAnswer((_) async {});
+  when(() => mock.deleteAccount(password: any(named: 'password')))
+      .thenAnswer((_) async {});
+  when(() => mock.usesPassword).thenReturn(false);
   when(() => mock.sendPasswordResetEmail(any())).thenAnswer((_) async {});
   when(() => mock.signInWithGoogle()).thenAnswer((_) async => null);
 }

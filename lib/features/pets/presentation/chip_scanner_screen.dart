@@ -17,7 +17,7 @@ class ChipScannerScreen extends StatefulWidget {
 class _ChipScannerScreenState extends State<ChipScannerScreen> {
   MobileScannerController? _controller;
   bool _scanned = false;
-  // null = sprawdzamy, true = przyznane, false = odmowa
+  // null = checking, true = granted, false = denied
   bool? _permissionGranted;
 
   @override
@@ -67,8 +67,17 @@ class _ChipScannerScreenState extends State<ChipScannerScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.camera_alt_outlined,
-                      size: 64, color: Colors.grey),
+                  Container(
+                    width: 88,
+                    height: 88,
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.primaryContainer,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(Icons.camera_alt_outlined,
+                        size: 40,
+                        color: Theme.of(context).colorScheme.onPrimaryContainer),
+                  ),
                   const SizedBox(height: 16),
                   Text(
                     l10n.chipScannerPermissionDenied,
@@ -106,18 +115,32 @@ class _ChipScannerScreenState extends State<ChipScannerScreen> {
                       color: Theme.of(context).colorScheme.primary,
                       width: 3,
                     ),
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: BorderRadius.circular(24),
                   ),
                 ),
               ),
+              // Hint on a dark pill so it stays readable over any camera image
               Positioned(
                 bottom: 48,
                 left: 24,
                 right: 24,
-                child: Text(
-                  l10n.chipScannerHint,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white, fontSize: 14),
+                child: Center(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 16, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.55),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Text(
+                      l10n.chipScannerHint,
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w600,
+                          ),
+                    ),
+                  ),
                 ),
               ),
             ],

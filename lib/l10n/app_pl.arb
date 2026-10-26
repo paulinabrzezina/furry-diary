@@ -15,6 +15,7 @@
   "commonNo": "Nie",
   "commonLoading": "Ładowanie...",
   "commonError": "Wystąpił błąd",
+  "commonSavedOffline": "Zapisano na urządzeniu – synchronizacja z serwerem w toku.",
   "commonRetry": "Spróbuj ponownie",
   "commonClose": "Zamknij",
   "commonConfirmDelete": "Czy na pewno chcesz usunąć?",
@@ -37,7 +38,7 @@
   "authLoginLink": "Zaloguj się",
   "authLogout": "Wyloguj się",
   "authForgotPassword": "Nie pamiętasz hasła?",
-  "authResetPasswordButton": "Wyślij link resetujący",
+  "authResetPasswordButton": "Wyślij link",
   "authResetPasswordSent": "E-mail z resetem hasła został wysłany.",
   "authErrorInvalidEmail": "Nieprawidłowy adres e-mail.",
   "authErrorWeakPassword": "Hasło musi mieć co najmniej 6 znaków.",
@@ -47,6 +48,14 @@
   "authErrorGeneric": "Błąd uwierzytelniania. Spróbuj ponownie.",
   "authOrSeparator": "lub",
   "authContinueWithGoogle": "Kontynuuj z Google",
+  "authLinkAccountTitle": "Połącz konta",
+  "authLinkAccountBody": "Konto z adresem {email} jest już zarejestrowane z hasłem. Podaj hasło, aby połączyć je z kontem Google.",
+  "@authLinkAccountBody": {
+    "placeholders": {
+      "email": { "type": "String" }
+    }
+  },
+  "authLinkAccountButton": "Połącz",
   "authTooManyAttemptsBlocked": "Dostęp tymczasowo zablokowany przez serwer. Spróbuj ponownie za kilka minut.",
   "authTooManyAttemptsSecs": "Zbyt wiele prób. Spróbuj ponownie za {secs}s.",
   "@authTooManyAttemptsSecs": {
@@ -78,11 +87,14 @@
   "petFieldCoatType": "Rodzaj włosa",
   "petFieldDistinguishingMarks": "Znaki szczególne",
   "petFieldChipNumber": "Numer mikroczipa",
+  "petFieldRegistryLink": "Link do zwierzaka",
   "petFieldPhoto": "Zdjęcie",
   "petSpeciesCat": "Kot",
   "petSpeciesDog": "Pies",
   "petSpeciesRabbit": "Królik",
   "petSpeciesHamster": "Chomik",
+  "petSpeciesFish": "Ryby",
+  "petSpeciesOther": "Inne",
   "petScanChip": "Skanuj kod QR",
   "petChangePhoto": "Zmień zdjęcie",
   "petAddPhoto": "Dodaj zdjęcie",
@@ -101,13 +113,48 @@
     }
   },
   "petCopied": "Skopiowano",
-  "petSharedSuccess": "Zwierzę zostało udostępnione.",
+  "petSharedSuccess": "Zaproszenie zostało wysłane. Zwierzę pojawi się u drugiej osoby po akceptacji.",
   "petShareTitle": "Udostępnij zwierzaka",
   "petShareEmailRequired": "Podaj adres e-mail",
   "petShareButton": "Udostępnij",
   "petInviteTitle": "Zaproszenie do opieki",
+  "petInviteBody": "Zaproszono Cię do wspólnej opieki nad zwierzakiem: {petName}",
+  "@petInviteBody": {
+    "placeholders": {
+      "petName": { "type": "String" }
+    }
+  },
+  "petInviteBodyFrom": "{email} zaprasza Cię do wspólnej opieki nad zwierzakiem: {petName}",
+  "@petInviteBodyFrom": {
+    "placeholders": {
+      "email": { "type": "String" },
+      "petName": { "type": "String" }
+    }
+  },
+  "petEventsEmpty": "Brak wydarzeń. Dodaj pierwsze przyciskiem „Dodaj wydarzenie”.",
+  "petSharedBadge": "Wspólna opieka · {count, plural, =1{1 osoba} few{{count} osoby} many{{count} osób} other{{count} osoby}}",
+  "@petSharedBadge": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "petShareHint": "Osoba musi mieć konto w FurryDiary. Zwierzak pojawi się u niej po zaakceptowaniu zaproszenia.",
+  "petPendingInvites": "Oczekujące zaproszenia: {count}",
+  "@petPendingInvites": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "petCancelInvites": "Anuluj zaproszenia",
+  "petShareTooMany": "Wysłano dziś za dużo zaproszeń. Spróbuj ponownie jutro.",
+  "weightErrorRequired": "Podaj wagę, np. 12,5",
+  "weightErrorInvalid": "Podaj liczbę większą od 0 i nie większą niż 200",
+  "weightEditTitle": "Edytuj pomiar",
+  "settingsNotificationsOn": "Włączone",
+  "settingsNotificationsOff": "Wyłączone – dotknij, aby włączyć",
   "petInviteAccept": "Akceptuj",
   "petInviteReject": "Odrzuć",
+  "petUnavailable": "Ten zwierzak nie jest już dla Ciebie dostępny.",
   "photoPickerCamera": "Aparat",
   "photoPickerGallery": "Galeria",
   "photoPickerCrop": "Kadruj zdjęcie",
@@ -127,6 +174,9 @@
   },
   "petAgeAnd": "i",
 
+  "notificationsDisabledTitle": "Powiadomienia wyłączone",
+  "notificationsDisabledBody": "Powiadomienia są wyłączone w ustawieniach systemu. Aby otrzymywać przypomnienia o wydarzeniach, włącz je w ustawieniach aplikacji.",
+  "notificationsOpenSettings": "Otwórz ustawienia",
   "notificationNewPetTitle": "Nowy zwierzak!",
   "notificationNewPetBody": "{fromEmail} udostępnił(a) Ci zwierzaka: {petName}",
   "@notificationNewPetBody": {
@@ -142,6 +192,7 @@
   "eventsOverdue": "Zaległe",
   "eventsPast": "Historia",
   "eventsEmpty": "Brak wydarzeń w tym dniu.",
+  "calendarNoEventsInMonth": "Brak wydarzeń w tym miesiącu.",
   "eventsAddButton": "Dodaj wydarzenie",
   "eventFormAddTitle": "Nowe wydarzenie",
   "eventFormEditTitle": "Edytuj wydarzenie",
@@ -169,6 +220,8 @@
   "eventTypeOther": "Inne",
   "eventIsDone": "Oznacz jako wykonane",
   "eventMarkUndone": "Oznacz jako niewykonane",
+  "eventChangeDoneTime": "Zmień czas wykonania",
+  "eventDoneAtFuture": "Czas wykonania nie może być w przyszłości",
   "eventDeleteSeries": "Usuń całą serię",
   "eventDeleteOccurrence": "Usuń to wystąpienie",
   "eventDeleteFromHere": "Usuń to i kolejne wystąpienia",
@@ -181,14 +234,14 @@
   "chipScannerOpenSettings": "Otwórz ustawienia",
 
   "recurrenceRepeat": "Powtarzaj",
-  "recurrenceType": "Typ:",
+  "recurrenceType": "Typ powtarzania",
   "recurrenceAfterDone": "Po wykonaniu",
   "recurrenceFixed": "Co ustalony czas",
-  "recurrenceAfterDoneDesc": "Następne wydarzenie zaplanowane od momentu oznaczenia jako wykonane",
+  "recurrenceAfterDoneDesc": "Następne wydarzenie zaplanowane od momentu wykonania",
   "recurrenceFixedDesc": "Następne wydarzenie zaplanowane od pierwotnej daty",
-  "recurrenceEvery": "Co ile:",
+  "recurrenceEvery": "Co ile",
   "recurrenceCustom": "Własny",
-  "recurrenceSeriesEnd": "Koniec serii:",
+  "recurrenceSeriesEnd": "Koniec serii",
   "recurrenceSeriesEndDate": "Data końcowa serii",
   "recurrenceNoEnd": "Bez końca",
   "recurrenceClearEndDate": "Usuń datę końcową",
@@ -197,6 +250,29 @@
   "recurrenceUnitWeeks": "tydz.",
   "recurrenceUnitMonths": "mies.",
   "recurrenceUnitYears": "lat(a)",
+  "recurrenceEveryHours": "{count, plural, =1{Co godzinę} other{Co {count} godz.}}",
+  "@recurrenceEveryHours": {"placeholders": {"count": {"type": "int"}}},
+  "recurrenceEveryDays": "{count, plural, =1{Codziennie} other{Co {count} dni}}",
+  "@recurrenceEveryDays": {"placeholders": {"count": {"type": "int"}}},
+  "recurrenceEveryWeeks": "{count, plural, =1{Co tydzień} few{Co {count} tygodnie} many{Co {count} tygodni} other{Co {count} tygodnia}}",
+  "@recurrenceEveryWeeks": {"placeholders": {"count": {"type": "int"}}},
+  "recurrenceEveryMonths": "{count, plural, =1{Co miesiąc} few{Co {count} miesiące} many{Co {count} miesięcy} other{Co {count} miesiąca}}",
+  "@recurrenceEveryMonths": {"placeholders": {"count": {"type": "int"}}},
+  "recurrenceEveryYears": "{count, plural, =1{Co rok} few{Co {count} lata} many{Co {count} lat} other{Co {count} roku}}",
+  "@recurrenceEveryYears": {"placeholders": {"count": {"type": "int"}}},
+  "recurrenceUntilDate": "do {date}",
+  "@recurrenceUntilDate": {"placeholders": {"date": {"type": "String"}}},
+  "recurrencePresetHours": "{hours} godz.\n({perDay}×/dzień)",
+  "@recurrencePresetHours": {"placeholders": {"hours": {"type": "int"}, "perDay": {"type": "int"}}},
+  "recurrencePresetDays": "{count, plural, =1{1 dzień} other{{count} dni}}",
+  "@recurrencePresetDays": {"placeholders": {"count": {"type": "int"}}},
+  "recurrencePresetWeeks": "{count, plural, =1{1 tydzień} few{{count} tygodnie} many{{count} tygodni} other{{count} tygodnia}}",
+  "@recurrencePresetWeeks": {"placeholders": {"count": {"type": "int"}}},
+  "recurrencePresetMonths": "{count, plural, =1{1 miesiąc} few{{count} miesiące} many{{count} miesięcy} other{{count} miesiąca}}",
+  "@recurrencePresetMonths": {"placeholders": {"count": {"type": "int"}}},
+  "recurrencePresetYears": "{count, plural, =1{1 rok} few{{count} lata} many{{count} lat} other{{count} roku}}",
+  "@recurrencePresetYears": {"placeholders": {"count": {"type": "int"}}},
+  "notificationChannelDescription": "Powiadomienia o wizytach i lekach",
 
   "chipScannerTitle": "Skanuj kod QR mikroczipa",
   "chipScannerHint": "Skieruj aparat na kod QR z dokumentu mikroczipa.",
@@ -222,9 +298,16 @@
   "adminUsersSection": "UŻYTKOWNICY",
   "adminRoleAdmin": "Admin",
   "adminRoleUser": "Użytkownik",
+  "adminUserDeleteTitle": "Usuń użytkownika",
+  "adminUserDeleteConfirm": "Czy na pewno chcesz usunąć użytkownika {email}? Zostaną usunięte wszystkie jego dane (zwierzęta, wydarzenia).",
+  "@adminUserDeleteConfirm": {
+    "placeholders": {
+      "email": { "type": "String" }
+    }
+  },
   "adminProductsEmpty": "Brak preparatów",
   "adminProductDeleteTitle": "Usuń preparat?",
-  "adminProductAddTitle": "Dodaj preparat — {type}",
+  "adminProductAddTitle": "Dodaj preparat – {type}",
   "@adminProductAddTitle": {
     "placeholders": {
       "type": { "type": "String" }
@@ -247,23 +330,31 @@
 
   "settingsTitle": "Ustawienia",
   "settingsLanguage": "Język",
+  "settingsTheme": "Motyw",
+  "settingsThemeSystem": "Systemowy",
+  "settingsThemeLight": "Jasny",
+  "settingsThemeDark": "Ciemny",
   "settingsNotifications": "Powiadomienia",
   "settingsNotificationsEnabled": "Włącz powiadomienia",
   "settingsAccount": "Konto",
   "settingsPrivacyPolicy": "Polityka prywatności",
   "settingsAppVersion": "Wersja aplikacji",
+  "settingsResetOnboarding": "Reset onboardingu",
+  "settingsDeleteAccount": "Usuń konto",
+  "settingsDeleteAccountTitle": "Usunąć konto?",
+  "settingsDeleteAccountBody": "Konto zostanie trwale usunięte razem z wydarzeniami osobistymi i zwierzętami, którymi opiekujesz się sam (z wydarzeniami, wagami i zdjęciami). Ze współdzielonych zwierząt zostaniesz usunięty – pozostaną u pozostałych opiekunów. Tej operacji nie można cofnąć.",
+  "settingsDeleteAccountConfirm": "Usuń na zawsze",
+  "settingsDeleteAccountPasswordHint": "Podaj hasło, aby potwierdzić.",
+  "settingsDeleteAccountGoogleHint": "Po potwierdzeniu wybierz ponownie swoje konto Google.",
+  "settingsAccountDeleted": "Konto zostało usunięte.",
   "formValidationRequired": "Wypełnij wszystkie wymagane pola",
   "formFieldRequired": "To pole jest wymagane",
 
   "onboardingStep1Title": "Wybierz język",
   "onboardingStep1Subtitle": "Wybierz język, w którym chcesz używać aplikacji.",
-  "onboardingStep2Title": "Bądź na bieżąco",
-  "onboardingStep2Subtitle": "Zezwól na powiadomienia, żebyśmy mogli przypominać Ci o nadchodzących wydarzeniach dla Twoich zwierząt.",
-  "onboardingStep2Allow": "Zezwól na powiadomienia",
-  "onboardingStep2Allowed": "Powiadomienia włączone",
-  "onboardingStep2Denied": "Powiadomienia zablokowane. Możesz je włączyć w ustawieniach systemowych.",
-  "onboardingStep3Title": "Dodaj pierwszego zwierzaka",
-  "onboardingStep3Subtitle": "Zacznij od dodania zwierzaka, o którego się troszczysz.",
+  "onboardingStep2Title": "Dodaj pierwszego zwierzaka",
+  "onboardingStep2Subtitle": "Zacznij od dodania zwierzaka, o którego się troszczysz.",
+  "notificationsBlocked": "Powiadomienia zablokowane. Możesz je włączyć w ustawieniach systemowych.",
   "petAddButton": "Dodaj zwierzaka",
   "onboardingNext": "Dalej",
   "onboardingSkip": "Pomiń",
@@ -273,8 +364,62 @@
   "verifyEmailBody": "Wysłaliśmy link weryfikacyjny na poniższy adres. Kliknij go, żeby aktywować konto.",
   "verifyEmailResend": "Wyślij ponownie",
   "verifyEmailResent": "E-mail wysłany!",
-  "verifyEmailCheck": "Potwierdziłem(-am) — dalej",
+  "verifyEmailCheck": "Potwierdziłem(-am) – dalej",
   "verifyEmailNotVerified": "Adres e-mail nie został jeszcze potwierdzony.",
   "verifyEmailLogout": "Użyj innego konta",
-  "verifyEmailSpamHint": "Nie dotarł? Sprawdź folder spam / wiadomości-śmieci."
+  "verifyEmailSpamHint": "Nie dotarł? Sprawdź folder spam.",
+
+  "homeGreeting": "Dzień dobry!",
+  "homeTodoTitle": "Do zrobienia",
+  "homeStatOverdue": "zaległe",
+  "homeStatToday": "dziś",
+  "homeStatWeek": "7 dni",
+  "eventOverdueDays": "{count, plural, =1{1 dzień po terminie} other{{count} dni po terminie}}",
+  "@eventOverdueDays": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "petsCount": "{count, plural, =1{1 zwierzę} few{{count} zwierzęta} other{{count} zwierząt}}",
+  "@petsCount": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "petsWithOverdue": "{count} z zaległymi zadaniami",
+  "@petsWithOverdue": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "petOverdueBadge": "zaległe",
+  "petMoreActions": "Więcej",
+  "petFormDetails": "Szczegóły",
+  "petFormOptional": "(opcjonalnie)",
+  "weightSincePrevious": "{delta} kg od poprz.",
+  "@weightSincePrevious": {
+    "placeholders": {
+      "delta": { "type": "String" }
+    }
+  },
+  "weightFirstMeasurement": "pierwszy",
+  "weightRange3m": "3M",
+  "weightRange6m": "6M",
+  "weightRange1y": "1R",
+  "weightReminder": "{days, plural, =1{Ostatnie ważenie 1 dzień temu. Czas na nowy pomiar?} other{Ostatnie ważenie {days} dni temu. Czas na nowy pomiar?}}",
+  "@weightReminder": {
+    "placeholders": {
+      "days": { "type": "int" }
+    }
+  },
+  "weightMeasurements": "Pomiary",
+  "calendarFreeDay": "Wolny dzień",
+  "calendarOverdueShortcut": "{count, plural, =1{1 zaległe zadanie} few{{count} zaległe zadania} other{{count} zaległych zadań}}",
+  "@calendarOverdueShortcut": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "settingsPreferences": "Preferencje",
+  "settingsMore": "Więcej"
 }

@@ -6,14 +6,14 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/providers/locale_provider.dart';
 import '../../core/router/app_router.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/utils/date_utils.dart';
+import '../../core/utils/save_with_timeout.dart';
 import '../../features/events/data/event_repository.dart';
 import '../../features/events/domain/event_model.dart';
-import '../../features/events/domain/event_type.dart';
 import '../../features/pets/data/pet_repository.dart';
 import '../../features/pets/domain/pet_model.dart';
-import '../../features/pets/domain/pet_species.dart';
-import 'paw_svg_icon.dart';
+import '../../l10n/app_localizations.dart';
 
 final _tilePetProvider =
     StreamProvider.autoDispose.family<Pet?, String>((ref, petId) =>
@@ -38,176 +38,268 @@ class AppEventTile extends ConsumerWidget {
     final pet = showPhoto && event.petId != null
         ? ref.watch(_tilePetProvider(event.petId!)).valueOrNull
         : null;
-    final repo = ref.read(eventRepositoryProvider);
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final colors = AppColors.of(context);
     final now = DateTime.now();
     final isToday = AppDateUtils.isSameDay(event.dateTime, now);
     final dateLabel = AppDateUtils.smartDate(event.dateTime, locale: locale);
     final timeLabel = AppDateUtils.formatTime(event.dateTime);
+    // Whole days past the due date (0 while it is still the same day).
+    final overdueDays = !muted && !event.isDone && !event.isTemplate
+        ? AppDateUtils.dateOnly(now)
+            .difference(AppDateUtils.dateOnly(event.dateTime))
+            .inDays
+        : 0;
 
-    const double avatarSize = 62;
-    const double avatarOverhang = 18;
-
-    Widget card = Card(
-      margin: EdgeInsets.zero,
-      elevation: 3,
-      shadowColor: Colors.black.withValues(alpha: 0.12),
-      child: InkWell(
-        onTap: () => context.push(
-          AppRoutes.eventDetail.replaceFirst(':eventId', event.id),
-          extra: event,
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: muted ? Colors.transparent : scheme.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: muted
+              ? BorderSide(color: colors.outlineSoft, width: 1.5)
+              : BorderSide.none,
         ),
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(
-            showPhoto ? avatarSize + 8 : 12,
-            10,
-            8,
-            10,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => context.push(
+            AppRoutes.eventDetail.replaceFirst(':eventId', event.id),
+            extra: event,
           ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(top: 2),
-                          child: Icon(event.type.icon, size: 16, color: event.type.color),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              children: [
+                // The type is told by the icon and its colour alone.
+                _TypeIcon(
+                  event: event,
+                  badge: showPhoto && event.petId != null
+                      ? _PetAvatar(pet: pet, size: 24)
+                      : null,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        event.title,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: muted ? scheme.onSurfaceVariant : null,
                         ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            event.title,
-                            style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                  color: muted
-                                      ? Theme.of(context).colorScheme.outline
-                                      : null,
-                                ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 3),
+                      // Pet name first in mixed lists (home, calendar): two
+                      // dogs have the same avatar, so the picture alone
+                      // didn't tell which one the event is for.
+                      Text(
+                        [
+                          if (pet != null) pet.name,
+                          dateLabel,
+                          timeLabel,
+                        ].join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: isToday && !muted
+                              ? scheme.primary
+                              : scheme.onSurfaceVariant,
+                          fontWeight: isToday && !muted
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                        ),
+                      ),
+                      if (overdueDays > 0) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          AppLocalizations.of(context)
+                              .eventOverdueDays(overdueDays),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colors.dangerFg,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
                       ],
-                    ),
-                    const SizedBox(height: 3),
-                    Padding(
-                      padding: const EdgeInsets.only(left: 22),
-                      child: Text(
-                      '$dateLabel  ·  $timeLabel',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                            color: isToday && !muted
-                                ? Theme.of(context).colorScheme.error
-                                : Theme.of(context).colorScheme.outline,
-                            fontWeight: isToday && !muted
-                                ? FontWeight.bold
-                                : FontWeight.normal,
-                          ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              // Checkbox — zawsze w prawym górnym rogu
-              GestureDetector(
-                onTap: () => event.isDone
-                    ? repo.markAsUndone(event)
-                    : repo.markAsDone(event),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 2, 8, 0),
-                  child: Icon(
-                    event.isDone
-                        ? Icons.check_circle
-                        : Icons.circle_outlined,
-                    color: Theme.of(context).colorScheme.outline,
+                    ],
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(width: 8),
+                _DoneCheckbox(event: event),
+              ],
+            ),
           ),
         ),
       ),
     );
+  }
+}
 
-    if (!showPhoto) {
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: card,
-      );
-    }
+/// Event-type icon on a tint of the type colour, optionally with the pet's
+/// avatar as a small badge in the corner.
+class _TypeIcon extends StatelessWidget {
+  const _TypeIcon({required this.event, this.badge});
 
-    // Widok listy — avatar + ikona w lewym dolnym rogu
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8, top: avatarOverhang),
+  final PetEvent event;
+  final Widget? badge;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final base = event.type.color;
+    // The raw type colours are too light for an icon on their own tint.
+    final fg = isDark ? base : Color.lerp(base, Colors.black, 0.35)!;
+    return SizedBox.square(
+      dimension: 52,
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          card,
-          Positioned(
-            top: -avatarOverhang,
-            left: 4,
-            child: _PetAvatar(
-              pet: pet,
-              size: avatarSize,
-              hasPet: event.petId != null,
+          Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              color: base.withValues(alpha: isDark ? 0.22 : 0.18),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Icon(
+              event.type.icon,
+              size: 24,
+              color: fg,
+              semanticLabel: event.type.label(AppLocalizations.of(context)),
             ),
           ),
+          if (badge != null) Positioned(right: 0, bottom: 0, child: badge!),
         ],
       ),
     );
   }
 }
 
+/// "Done" checkbox with multi-tap protection.
+///
+/// Without it, frantic tapping (when the list doesn't refresh immediately) sent
+/// several requests in a row – for afterDone series this created duplicate occurrences.
+class _DoneCheckbox extends ConsumerStatefulWidget {
+  const _DoneCheckbox({required this.event});
+  final PetEvent event;
+
+  @override
+  ConsumerState<_DoneCheckbox> createState() => _DoneCheckboxState();
+}
+
+class _DoneCheckboxState extends ConsumerState<_DoneCheckbox> {
+  bool _busy = false;
+
+  Future<void> _toggle() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final repo = ref.read(eventRepositoryProvider);
+      if (widget.event.isDone) {
+        // Plain update: offline it is applied locally but never confirmed –
+        // don't keep the checkbox spinning until the connection returns.
+        await saveWithTimeout(repo.markAsUndone(widget.event));
+      } else {
+        // Awaited on purpose: completion runs in a transaction (no duplicate
+        // after-done occurrences), which needs the server – offline it fails
+        // instead of being queued, so tell the user. Virtual occurrences are
+        // a plain update (queued offline), hence the timeout.
+        await saveWithTimeout(repo.markAsDone(widget.event));
+      }
+    } catch (e) {
+      debugPrint('toggle done failed: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(AppLocalizations.of(context).commonError),
+          behavior: SnackBarBehavior.floating,
+        ));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final colors = AppColors.of(context);
+    final done = widget.event.isDone;
+    return Semantics(
+      button: true,
+      checked: done,
+      child: Material(
+        color: done ? scheme.primaryContainer : scheme.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: done
+              ? BorderSide.none
+              : BorderSide(color: colors.outlineSoft, width: 2),
+        ),
+        child: InkWell(
+          customBorder: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          onTap: _busy ? null : _toggle,
+          child: SizedBox.square(
+            dimension: 44,
+            child: _busy
+                ? Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  )
+                : Icon(
+                    Icons.check_rounded,
+                    size: 22,
+                    color: done
+                        ? scheme.onPrimaryContainer
+                        : scheme.onSurfaceVariant.withValues(alpha: 0.6),
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _PetAvatar extends StatelessWidget {
-  const _PetAvatar({
-    required this.pet,
-    required this.size,
-    this.hasPet = true,
-  });
+  const _PetAvatar({required this.pet, required this.size});
   final Pet? pet;
   final double size;
-  final bool hasPet;
 
   @override
   Widget build(BuildContext context) {
     Widget inner;
-    if (!hasPet) {
-      inner = DecoratedBox(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFFDDD8F8), Color(0xFF9480E0)],
-          ),
-        ),
-        child: Center(
-          child: PawSvgIcon(
-            size: size * 0.48,
-            color: Colors.white,
-          ),
-        ),
-      );
-    } else if (pet?.photoUrl != null) {
+    if (pet?.photoUrl != null) {
       inner = CachedNetworkImage(
         imageUrl: pet!.photoUrl!,
-        cacheKey: 'pet_${pet!.id}',
         fit: BoxFit.cover,
         filterQuality: FilterQuality.medium,
+        placeholder: (_, __) => DecoratedBox(
+          decoration: BoxDecoration(gradient: pet!.species.gradient),
+        ),
+        errorWidget: (_, __, ___) => DecoratedBox(
+          decoration: BoxDecoration(gradient: pet!.species.gradient),
+        ),
       );
     } else {
       final svgAsset = pet?.species.svgAsset;
+      // Blank (not "?") while the pet is still loading.
       final initial = pet != null && pet!.name.isNotEmpty
           ? pet!.name[0].toUpperCase()
-          : '?';
+          : '';
       inner = DecoratedBox(
         decoration: BoxDecoration(
-          gradient: pet?.species.gradient ?? PetSpecies.cat.gradient,
+          // Neutral placeholder until the pet arrives.
+          color: pet == null ? AppColors.of(context).track : null,
+          gradient: pet?.species.gradient,
         ),
         child: Center(
           child: svgAsset != null

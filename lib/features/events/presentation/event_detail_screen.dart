@@ -3,17 +3,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/router/app_router.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/date_utils.dart';
+import '../../../core/utils/save_with_timeout.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../shared/widgets/dialog_actions.dart';
 import '../../../shared/widgets/gradient_app_bar.dart';
 import '../../../shared/widgets/gradient_button.dart';
 import '../../../shared/widgets/pet_avatar.dart';
-import '../../pets/domain/pet_model.dart';
 import '../data/event_providers.dart';
 import '../data/event_repository.dart';
 import '../domain/event_model.dart';
-import '../domain/event_type.dart';
 
 class EventDetailScreen extends ConsumerStatefulWidget {
   const EventDetailScreen({
@@ -32,97 +32,8 @@ class EventDetailScreen extends ConsumerStatefulWidget {
 class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
   bool _deleting = false;
 
-  Future<void> _showTemplateActions(PetEvent e) async {
-    final l10n = AppLocalizations.of(context);
-    final repo = ref.read(eventRepositoryProvider);
-    await showModalBottomSheet<void>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.edit_outlined),
-              title: Text(l10n.eventEditSeries),
-              onTap: () {
-                Navigator.pop(ctx);
-                context.push(
-                  AppRoutes.eventEdit.replaceFirst(':eventId', e.id),
-                  extra: e,
-                );
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.delete_forever_outlined),
-              title: Text(l10n.eventDeleteSeries),
-              onTap: () async {
-                Navigator.pop(ctx);
-                await repo.deleteSeries(e.id);
-                if (context.mounted) context.pop();
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _showVirtualActions(PetEvent e) async {
-    final l10n = AppLocalizations.of(context);
-    final repo = ref.read(eventRepositoryProvider);
-    await showModalBottomSheet<void>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.delete_outline),
-              title: Text(l10n.eventDeleteOccurrence),
-              onTap: () async {
-                Navigator.pop(ctx);
-                await repo.deleteOccurrence(e);
-                if (context.mounted) context.pop();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.remove_circle_outline),
-              title: Text(l10n.eventDeleteFromHere),
-              onTap: () async {
-                Navigator.pop(ctx);
-                await repo.deleteSeriesFromDate(e.templateId!, e.dateTime);
-                if (context.mounted) context.pop();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.delete_forever_outlined),
-              title: Text(l10n.eventDeleteSeries),
-              onTap: () async {
-                Navigator.pop(ctx);
-                await repo.deleteSeries(e.templateId!);
-                if (context.mounted) context.pop();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.edit_outlined),
-              title: Text(l10n.eventEditSeries),
-              onTap: () {
-                Navigator.pop(ctx);
-                // Przekaż załadowany szablon jako extra, żeby formularz miał dane
-                final template = ref.read(eventByIdProvider(e.templateId!)).valueOrNull;
-                context.push(
-                  AppRoutes.eventEdit.replaceFirst(':eventId', e.templateId!),
-                  extra: template,
-                );
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _confirmDelete(PetEvent e) async {
+  /// Shared delete confirmation – the same modal for events, series and occurrences.
+  Future<bool> _confirmDeletion() async {
     final l10n = AppLocalizations.of(context);
     final confirmed = await showDialog<bool>(
       context: context,
@@ -138,29 +49,196 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
         ],
       ),
     );
-    if (confirmed != true || !mounted) return;
+    return confirmed == true;
+  }
+
+  /// Date + time pickers for when the event was actually done. Null when
+  /// cancelled or when the picked moment is in the future.
+  Future<DateTime?> _pickDoneAt(DateTime initial) async {
+    final l10n = AppLocalizations.of(context);
+    final now = DateTime.now();
+    final start = initial.isAfter(now) ? now : initial;
+    final date = await showDatePicker(
+      context: context,
+      initialDate: start,
+      firstDate: DateTime(2000),
+      lastDate: now,
+    );
+    if (date == null || !mounted) return null;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(start),
+    );
+    if (time == null || !mounted) return null;
+    final picked =
+        DateTime(date.year, date.month, date.day, time.hour, time.minute);
+    if (picked.isAfter(now)) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(l10n.eventDoneAtFuture),
+        behavior: SnackBarBehavior.floating,
+      ));
+      return null;
+    }
+    return picked;
+  }
+
+  /// Corrects the completion time of a done event.
+  Future<void> _changeDoneAt(PetEvent e) async {
+    final picked = await _pickDoneAt(e.doneAt ?? e.dateTime);
+    if (picked == null || !mounted) return;
+    await _runSave(() => ref.read(eventRepositoryProvider).setDoneAt(e, picked));
+  }
+
+  /// Runs a write, reporting a failure.
+  Future<void> _runSave(Future<void> Function() save) async {
+    final l10n = AppLocalizations.of(context);
+    try {
+      await saveWithTimeout(save());
+    } catch (err) {
+      debugPrint('event done-time save failed: $err');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(l10n.commonError),
+          behavior: SnackBarBehavior.floating,
+        ));
+      }
+    }
+  }
+
+  /// Runs a delete and leaves the screen. Offline Firestore applies the delete
+  /// locally but never confirms it, so awaiting it directly kept the spinner
+  /// (and the screen) stuck – wait at most [saveWithTimeout]'s timeout.
+  Future<void> _runDelete(Future<void> Function() delete) async {
+    if (!mounted) return;
+    final l10n = AppLocalizations.of(context);
     setState(() => _deleting = true);
     try {
-      await ref.read(eventRepositoryProvider).deleteEvent(e);
+      await saveWithTimeout(delete());
       if (mounted) context.pop();
+    } catch (e) {
+      debugPrint('event delete failed: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(l10n.commonError),
+          behavior: SnackBarBehavior.floating,
+        ));
+      }
     } finally {
       if (mounted) setState(() => _deleting = false);
     }
   }
 
+  /// Delete options for one occurrence of a series.
+  Future<void> _showOccurrenceDeleteOptions(PetEvent e) async {
+    final l10n = AppLocalizations.of(context);
+    final repo = ref.read(eventRepositoryProvider);
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.delete_outline),
+              title: Text(l10n.eventDeleteOccurrence),
+              onTap: () async {
+                Navigator.pop(ctx);
+                if (!await _confirmDeletion()) return;
+                await _runDelete(() => repo.deleteOccurrence(e));
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.remove_circle_outline),
+              title: Text(l10n.eventDeleteFromHere),
+              onTap: () async {
+                Navigator.pop(ctx);
+                if (!await _confirmDeletion()) return;
+                await _runDelete(
+                    () => repo.deleteSeriesFromDate(e.templateId!, e.dateTime));
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_forever_outlined),
+              title: Text(l10n.eventDeleteSeries),
+              onTap: () async {
+                Navigator.pop(ctx);
+                if (!await _confirmDeletion()) return;
+                await _runDelete(() => repo.deleteSeries(e.templateId!));
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Edits the event – for a series occurrence, the whole series (template).
+  Future<void> _edit(PetEvent e) async {
+    if (!e.isVirtual) {
+      context.push(AppRoutes.eventEdit.replaceFirst(':eventId', e.id), extra: e);
+      return;
+    }
+    // Pass the loaded template as extra so the form has the data. Without it
+    // the form opened in "add" mode and saving created a new event, so wait
+    // for it (and give up if the series is gone, e.g. a co-owner deleted it).
+    final l10n = AppLocalizations.of(context);
+    PetEvent? template;
+    try {
+      template = ref.read(eventByIdProvider(e.templateId!)).valueOrNull ??
+          await ref
+              .read(eventByIdProvider(e.templateId!).future)
+              .timeout(const Duration(seconds: 10));
+    } catch (err) {
+      debugPrint('loading series template failed: $err');
+    }
+    if (!mounted) return;
+    if (template == null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(l10n.commonError),
+        behavior: SnackBarBehavior.floating,
+      ));
+      return;
+    }
+    context.push(
+      AppRoutes.eventEdit.replaceFirst(':eventId', e.templateId!),
+      extra: template,
+    );
+  }
+
+  Future<void> _delete(PetEvent e) async {
+    if (e.isVirtual) return _showOccurrenceDeleteOptions(e);
+    if (e.isTemplate) {
+      if (!await _confirmDeletion()) return;
+      final repo = ref.read(eventRepositoryProvider);
+      return _runDelete(() => repo.deleteSeries(e.id));
+    }
+    if (!await _confirmDeletion()) return;
+    final repo = ref.read(eventRepositoryProvider);
+    return _runDelete(() => repo.deleteEvent(e));
+  }
+
   @override
   Widget build(BuildContext context) {
-    // eventByIdProvider zawsze wskazuje na dokument Firestore po widget.eventId.
-    // Dla wirtualnych wystąpień widget.eventId = templateId → loadedEvent to szablon.
+    // eventByIdProvider always points to the Firestore document by widget.eventId.
+    // For virtual occurrences widget.eventId = templateId → loadedEvent is the template.
     final loadedEvent = ref.watch(eventByIdProvider(widget.eventId)).valueOrNull;
 
     final PetEvent? resolved;
     if (widget.event?.isVirtual == true && loadedEvent != null) {
-      // Wirtualne wystąpienie: scal aktualne dane szablonu z zamrożoną datą/isDone wystąpienia.
-      // Dzięki temu zmiany serii (np. usunięcie powtarzania) natychmiast widać.
+      // Virtual occurrence: the template's current data at the occurrence's
+      // date. Series changes (e.g. removing recurrence) and the done state /
+      // done time of this occurrence show up immediately.
+      final date = widget.event!.dateTime;
+      final rec = loadedEvent.recurrence;
+      final isDone = rec != null
+          ? rec.keyListContains(loadedEvent.recurrenceCompletions, date)
+          : widget.event!.isDone;
       resolved = loadedEvent.copyWith(
-        dateTime: widget.event!.dateTime,
-        isDone: widget.event!.isDone,
+        dateTime: date,
+        isDone: isDone,
+        doneAt: isDone && rec != null
+            ? rec.doneAtFor(loadedEvent.recurrenceDoneAt, date)
+            : null,
         templateId: widget.event!.templateId,
         isTemplate: false,
       );
@@ -173,8 +251,8 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
     if (resolved == null) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
-    // Osobna zmienna non-nullable — Dart nie zawęża typów w domknięciach dla zmiennych
-    // przypisywanych w wielu gałęziach if/else.
+    // Separate non-nullable variable – Dart doesn't narrow types in closures for variables
+    // assigned across multiple if/else branches.
     final e = resolved;
 
     final l10n = AppLocalizations.of(context);
@@ -186,44 +264,35 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
     return Scaffold(
       appBar: GradientAppBar(
         title: Text(e.title),
+        // Same two actions for every event (a series used to get a "⋮" menu
+        // instead): edit, and delete – which for a series occurrence asks
+        // what to delete.
         actions: [
-          if (e.isVirtual)
-            IconButton(
-              icon: const Icon(Icons.more_vert),
-              onPressed: () => _showVirtualActions(e),
-            )
-          else if (e.isTemplate)
-            IconButton(
-              icon: const Icon(Icons.more_vert),
-              onPressed: () => _showTemplateActions(e),
-            )
-          else ...[
-            IconButton(
-              icon: const Icon(Icons.edit_outlined),
-              onPressed: () => context.push(
-                AppRoutes.eventEdit.replaceFirst(':eventId', e.id),
-                extra: e,
-              ),
-            ),
-            IconButton(
-              icon: _deleting
-                  ? const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                    )
-                  : const Icon(Icons.delete_outlined),
-              onPressed: _deleting ? null : () => _confirmDelete(e),
-            ),
-          ],
+          IconButton(
+            icon: const Icon(Icons.edit_outlined),
+            tooltip: l10n.commonEdit,
+            onPressed: () => _edit(e),
+          ),
+          IconButton(
+            tooltip: l10n.commonDelete,
+            icon: _deleting
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                  )
+                : const Icon(Icons.delete_outlined),
+            onPressed: _deleting ? null : () => _delete(e),
+          ),
         ],
       ),
       body: SafeArea(
         top: false,
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.symmetric(
+              horizontal: AppTheme.screenGutter, vertical: 16),
           children: [
-            // Awatar zwierzaka na górze
+            // Pet avatar at the top
             if (pet != null) ...[
               Center(
                 child: Column(
@@ -242,13 +311,13 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
               const SizedBox(height: 16),
             ],
 
-            // Tytuł + szczegóły — jedna karta
+            // Title + details – single card
             Card(
               elevation: 3,
               shadowColor: Colors.black.withValues(alpha: 0.12),
               child: Column(
                 children: [
-                  // Tytuł
+                  // Title
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
                     child: Align(
@@ -269,12 +338,12 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
                     color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.45),
                   ),
 
-                  // Szczegóły
+                  // Details
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Column(
                       children: [
-                        // Typ wydarzenia — pierwsza pozycja
+                        // Event type – first item
                         _DetailRow(
                           icon: Icon(e.type.icon, size: 18, color: e.type.color),
                           child: Text(
@@ -283,9 +352,9 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
                           ),
                         ),
 
-                        // Data i czas
+                        // Date and time
                         _DetailRow(
-                          icon: const Icon(Icons.calendar_today_outlined, size: 18, color: Color(0xFF7925B8)),
+                          icon: Icon(Icons.calendar_today_outlined, size: 18, color: Theme.of(context).colorScheme.secondary),
                           child: Text(
                             '${AppDateUtils.formatDate(e.dateTime)}'
                             '  ·  ${AppDateUtils.formatTime(e.dateTime)}',
@@ -293,18 +362,18 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
                           ),
                         ),
 
-                        // Preparat
+                        // Product
                         if (e.product != null && e.product!.isNotEmpty)
                           _DetailRow(
-                            icon: const Icon(Icons.medical_services_outlined, size: 18, color: Color(0xFF7925B8)),
+                            icon: Icon(Icons.medical_services_outlined, size: 18, color: Theme.of(context).colorScheme.secondary),
                             child: Text(e.product!,
                                 style: Theme.of(context).textTheme.bodyMedium),
                           ),
 
-                        // Choroba
+                        // Disease
                         if (e.disease != null && e.disease!.isNotEmpty)
                           _DetailRow(
-                            icon: const Icon(Icons.sick_outlined, size: 18, color: Color(0xFF7925B8)),
+                            icon: Icon(Icons.sick_outlined, size: 18, color: Theme.of(context).colorScheme.secondary),
                             child: Text(e.disease!,
                                 style: Theme.of(context).textTheme.bodyMedium),
                           ),
@@ -312,26 +381,42 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
                         // Notatki
                         if (e.notes != null && e.notes!.isNotEmpty)
                           _DetailRow(
-                            icon: const Icon(Icons.notes_outlined, size: 18, color: Color(0xFF7925B8)),
+                            icon: Icon(Icons.notes_outlined, size: 18, color: Theme.of(context).colorScheme.secondary),
                             child: Text(e.notes!,
                                 style: Theme.of(context).textTheme.bodyMedium),
                           ),
 
-                        // Data wykonania
-                        if (e.isDone && e.doneAt != null)
-                          _DetailRow(
-                            icon: const Icon(Icons.check_circle_outline, size: 18, color: Color(0xFF7925B8)),
-                            child: Text(
-                              '${AppDateUtils.formatDate(e.doneAt!)}'
-                              '  ·  ${AppDateUtils.formatTime(e.doneAt!)}',
-                              style: Theme.of(context).textTheme.bodyMedium,
+                        // Completion date – tap to correct it (ticked in
+                        // the evening for a dose given at noon).
+                        if (e.isDone)
+                          InkWell(
+                            onTap: () => _changeDoneAt(e),
+                            child: _DetailRow(
+                              icon: Icon(Icons.check_circle_outline, size: 18, color: Theme.of(context).colorScheme.secondary),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      e.doneAt != null
+                                          ? '${AppDateUtils.formatDate(e.doneAt!)}'
+                                              '  ·  ${AppDateUtils.formatTime(e.doneAt!)}'
+                                          : l10n.eventChangeDoneTime,
+                                      style: Theme.of(context).textTheme.bodyMedium,
+                                    ),
+                                  ),
+                                  Icon(Icons.edit_outlined,
+                                      size: 18,
+                                      semanticLabel: l10n.eventChangeDoneTime,
+                                      color: Theme.of(context).colorScheme.onSurfaceVariant),
+                                ],
+                              ),
                             ),
                           ),
 
                         // Powtarzanie
                         if (e.recurrence != null)
                           _DetailRow(
-                            icon: const Icon(Icons.repeat, size: 18, color: Color(0xFF7925B8)),
+                            icon: Icon(Icons.repeat, size: 18, color: Theme.of(context).colorScheme.secondary),
                             child: Text(
                               e.recurrence!.describe(l10n),
                               style: Theme.of(context).textTheme.bodyMedium,

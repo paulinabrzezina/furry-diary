@@ -14,7 +14,7 @@ class ProductAutocompleteField extends StatelessWidget {
   final FocusNode focusNode;
   final String label;
 
-  /// Klucz: nazwa preparatu, wartość: choroba (może być null).
+  /// Key: product name, value: disease (may be null).
   final Map<String, String?> productMap;
   final ValueChanged<String> onSelected;
 
@@ -44,25 +44,40 @@ class ProductAutocompleteField extends StatelessWidget {
         );
       },
       optionsViewBuilder: (context, onSelected, options) {
+        final theme = Theme.of(context);
+        // Rounded white sheet just below the field, like the app's cards.
         return Align(
           alignment: Alignment.topLeft,
-          child: Material(
-            elevation: 4,
-            borderRadius: BorderRadius.circular(8),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 200),
-              child: ListView.builder(
-                padding: EdgeInsets.zero,
-                shrinkWrap: true,
-                itemCount: options.length,
-                itemBuilder: (context, index) {
-                  final option = options.elementAt(index);
-                  return ListTile(
-                    dense: true,
-                    title: Text(option),
-                    onTap: () => onSelected(option),
-                  );
-                },
+          child: Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Material(
+              color: theme.colorScheme.surface,
+              elevation: 6,
+              shadowColor: Colors.black.withValues(alpha: 0.25),
+              borderRadius: BorderRadius.circular(16),
+              clipBehavior: Clip.antiAlias,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 220),
+                child: ListView.builder(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  shrinkWrap: true,
+                  itemCount: options.length,
+                  itemBuilder: (context, index) {
+                    final option = options.elementAt(index);
+                    return InkWell(
+                      onTap: () => onSelected(option),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 12),
+                        child: Text(
+                          option,
+                          style: theme.textTheme.bodyLarge
+                              ?.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    );
+                  },
+                ),
               ),
             ),
           ),

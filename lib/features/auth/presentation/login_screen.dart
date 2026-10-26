@@ -1,12 +1,8 @@
-import 'dart:math' as math;
-import 'dart:ui';
-
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../shared/widgets/dialog_actions.dart';
@@ -15,6 +11,8 @@ import '../../../shared/widgets/gradient_button.dart';
 import '../../../core/router/app_router.dart';
 import '../../../l10n/app_localizations.dart';
 import '../data/auth_repository.dart';
+import '../../../core/theme/app_theme.dart';
+import 'auth_widgets.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -32,12 +30,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   String? _errorMessage;
   bool _obscurePassword = true;
 
-  // Ochrona przed brute-force — blokada po kolejnych nieudanych próbach
+  // Brute-force protection – lockout after consecutive failed attempts
   int _failedAttempts = 0;
   DateTime? _lockedUntil;
 
   static const _maxAttempts = 5;
-  static const _lockDurations = [30, 120, 300]; // sekundy: 30s, 2min, 5min
+  static const _lockDurations = [30, 120, 300]; // seconds: 30s, 2min, 5min
   static const _kPrefAttempts = 'auth_failed_attempts';
   static const _kPrefLockedUntil = 'auth_locked_until_ms';
 
@@ -125,7 +123,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     } on FirebaseAuthException catch (e) {
       if (!mounted) return;
       _recordFailure();
-      ref.read(authRepositoryProvider).logFailedAttempt(_emailCtrl.text.trim()).ignore();
       setState(() {
         _errorMessage = _isLocked
             ? _lockMessage(l10n)
@@ -147,289 +144,268 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 
   Future<void> _signInWithGoogle() async {
-    setState(() {
-      _googleLoading = true;
-      _errorMessage = null;
-    });
+    setState(() { _googleLoading = true; _errorMessage = null; });
     try {
       await ref.read(authRepositoryProvider).signInWithGoogle();
-    } on Exception catch (_) {
+    } on GoogleAccountLinkingRequired catch (e) {
       if (!mounted) return;
-      setState(() => _errorMessage = AppLocalizations.of(context).authErrorGeneric);
+      setState(() => _googleLoading = false);
+      await _showLinkingDialog(e.email, e.googleCredential);
+    } on Exception catch (e) {
+      if (!mounted) return;
+      // TODO: remove after diagnosis
+      final detail = e is FirebaseAuthException ? '[${e.code}] ${e.message}' : e.toString();
+      setState(() => _errorMessage = detail);
     } finally {
       if (mounted) setState(() => _googleLoading = false);
     }
+  }
+
+  Future<void> _showLinkingDialog(String email, OAuthCredential googleCredential) async {
+    final l10n = AppLocalizations.of(context);
+    final passwordCtrl = TextEditingController();
+    bool loading = false;
+    String? dialogError;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text(l10n.authLinkAccountTitle),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(l10n.authLinkAccountBody(email)),
+              const SizedBox(height: 16),
+              TextField(
+                controller: passwordCtrl,
+                obscureText: true,
+                autofocus: true,
+                decoration: InputDecoration(labelText: l10n.authPassword),
+                onSubmitted: (_) async {
+                  if (loading || passwordCtrl.text.isEmpty) return;
+                  setDialogState(() { loading = true; dialogError = null; });
+                  try {
+                    await ref.read(authRepositoryProvider).linkGoogleToEmailAccount(
+                      email: email,
+                      password: passwordCtrl.text,
+                      googleCredential: googleCredential,
+                    );
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  } on Exception catch (e) {
+                    setDialogState(() {
+                      loading = false;
+                      dialogError = e is FirebaseAuthException &&
+                              (e.code == 'wrong-password' || e.code == 'invalid-credential')
+                          ? l10n.authErrorWrongPassword
+                          : l10n.authErrorGeneric;
+                    });
+                  }
+                },
+              ),
+              if (dialogError != null) ...[
+                const SizedBox(height: 8),
+                Text(dialogError!, style: TextStyle(color: Theme.of(ctx).colorScheme.error, fontSize: 13)),
+              ],
+            ],
+          ),
+          actions: [
+            DialogActions(
+              cancelLabel: l10n.commonCancel,
+              actionLabel: l10n.authLinkAccountButton,
+              loading: loading,
+              onCancel: () => Navigator.pop(ctx),
+              onAction: () async {
+                if (passwordCtrl.text.isEmpty) return;
+                setDialogState(() { loading = true; dialogError = null; });
+                try {
+                  await ref.read(authRepositoryProvider).linkGoogleToEmailAccount(
+                    email: email,
+                    password: passwordCtrl.text,
+                    googleCredential: googleCredential,
+                  );
+                  if (ctx.mounted) Navigator.pop(ctx);
+                } on Exception catch (e) {
+                  setDialogState(() {
+                    loading = false;
+                    dialogError = e is FirebaseAuthException &&
+                            (e.code == 'wrong-password' || e.code == 'invalid-credential')
+                        ? l10n.authErrorWrongPassword
+                        : l10n.authErrorGeneric;
+                  });
+                }
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+    passwordCtrl.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final theme = Theme.of(context);
+    final colors = AppColors.of(context);
 
     return Scaffold(
-      body: DecoratedBox(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Color(0xFFE8D0FF), Color(0xFFF8F0FF)],
-          ),
-        ),
-        child: Stack(
-        children: [
-          // Łapki w tle — identyczne jak na splash screenie
-          Positioned(
-            top: 100,
-            left: -5,
-            child: RepaintBoundary(
-              child: ImageFiltered(
-                imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                child: Transform.rotate(
-                  angle: -30 * math.pi / 180,
-                  child: SvgPicture.asset(
-                    'assets/icons/paw.svg',
-                    width: 105,
-                    colorFilter: ColorFilter.mode(
-                      Colors.white.withValues(alpha: 0.35),
-                      BlendMode.srcIn,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          Positioned(
-            top: 120,
-            right: -42,
-            child: RepaintBoundary(
-              child: ImageFiltered(
-                imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                child: Transform.rotate(
-                  angle: 20 * math.pi / 180,
-                  child: SvgPicture.asset(
-                    'assets/icons/paw.svg',
-                    width: 95,
-                    colorFilter: ColorFilter.mode(
-                      Colors.white.withValues(alpha: 0.35),
-                      BlendMode.srcIn,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          Positioned(
-            left: -20,
-            bottom: 110,
-            child: RepaintBoundary(
-              child: ImageFiltered(
-                imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                child: Transform.rotate(
-                  angle: 25 * math.pi / 180,
-                  child: SvgPicture.asset(
-                    'assets/icons/paw.svg',
-                    width: 100,
-                    colorFilter: ColorFilter.mode(
-                      Colors.white.withValues(alpha: 0.85),
-                      BlendMode.srcIn,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          Positioned(
-            right: -20,
-            bottom: 40,
-            child: RepaintBoundary(
-              child: ImageFiltered(
-                imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                child: Transform.rotate(
-                  angle: -25 * math.pi / 180,
-                  child: SvgPicture.asset(
-                    'assets/icons/paw.svg',
-                    width: 100,
-                    colorFilter: ColorFilter.mode(
-                      Colors.white.withValues(alpha: 0.85),
-                      BlendMode.srcIn,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          // Treść
-          SafeArea(
-            child: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-                child: Form(
-                  key: _formKey,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // Logo
-                      Text(
-                        'FurryDiary',
-                    style: GoogleFonts.pacifico(
-                      fontSize: 52,
-                      color: const Color(0xFF571C90),
-                      shadows: const [
-                        Shadow(
-                          color: Colors.white,
-                          offset: Offset(0, 2),
-                          blurRadius: 16,
+      body: AuthBackground(
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
+              child: Form(
+                key: _formKey,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Center(child: AuthLogo()),
+                    const SizedBox(height: 40),
+
+                    AuthCard(
+                      children: [
+                        // Email
+                        TextFormField(
+                          controller: _emailCtrl,
+                          keyboardType: TextInputType.emailAddress,
+                          textInputAction: TextInputAction.next,
+                          decoration: InputDecoration(
+                            labelText: l10n.authEmail,
+                            prefixIcon: const Icon(Icons.email_outlined),
+                          ),
+                          validator: (v) {
+                            if (v == null || v.trim().isEmpty) return l10n.authErrorInvalidEmail;
+                            final emailRegex = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+                            if (!emailRegex.hasMatch(v.trim())) return l10n.authErrorInvalidEmail;
+                            return null;
+                          },
+                        ),
+                        const SizedBox(height: 14),
+
+                        // Password
+                        TextFormField(
+                          controller: _passwordCtrl,
+                          obscureText: _obscurePassword,
+                          textInputAction: TextInputAction.done,
+                          onFieldSubmitted: (_) => _submit(),
+                          decoration: InputDecoration(
+                            labelText: l10n.authPassword,
+                            prefixIcon: const Icon(Icons.lock_outlined),
+                            suffixIcon: IconButton(
+                              icon: Icon(_obscurePassword
+                                  ? Icons.visibility_outlined
+                                  : Icons.visibility_off_outlined),
+                              onPressed: () => setState(
+                                  () => _obscurePassword = !_obscurePassword),
+                            ),
+                          ),
+                          validator: (v) => (v == null || v.isEmpty)
+                              ? l10n.authErrorWeakPassword
+                              : null,
+                        ),
+
+                        // Forgotten password
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton(
+                            onPressed: () => _showResetDialog(context, l10n),
+                            child: Text(
+                              l10n.authForgotPassword,
+                              style: const TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                        ),
+
+                        // Error message
+                        if (_errorMessage != null) ...[
+                          AuthMessageBox(_errorMessage!),
+                          const SizedBox(height: 12),
+                        ],
+                        const SizedBox(height: 4),
+
+                        // Login button
+                        GradientButton(
+                          onPressed: (_loading || _isLocked) ? null : _submit,
+                          child: _loading
+                              ? const SizedBox(
+                                  height: 20,
+                                  width: 20,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                )
+                              : Text(l10n.authLoginButton),
                         ),
                       ],
                     ),
-                  ),
-                  const SizedBox(height: 72),
+                    const SizedBox(height: 20),
 
-                  // Email
-                  TextFormField(
-                    controller: _emailCtrl,
-                    keyboardType: TextInputType.emailAddress,
-                    textInputAction: TextInputAction.next,
-                    decoration: InputDecoration(
-                      labelText: l10n.authEmail,
-                      prefixIcon: const Icon(Icons.email_outlined),
-                    ),
-                    validator: (v) {
-                      if (v == null || v.trim().isEmpty) return l10n.authErrorInvalidEmail;
-                      final emailRegex = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
-                      if (!emailRegex.hasMatch(v.trim())) return l10n.authErrorInvalidEmail;
-                      return null;
-                    },
-                  ),
-                  const SizedBox(height: 16),
-
-                  // Hasło
-                  TextFormField(
-                    controller: _passwordCtrl,
-                    obscureText: _obscurePassword,
-                    textInputAction: TextInputAction.done,
-                    onFieldSubmitted: (_) => _submit(),
-                    decoration: InputDecoration(
-                      labelText: l10n.authPassword,
-                      prefixIcon: const Icon(Icons.lock_outlined),
-                      suffixIcon: IconButton(
-                        icon: Icon(_obscurePassword
-                            ? Icons.visibility_outlined
-                            : Icons.visibility_off_outlined),
-                        onPressed: () => setState(
-                            () => _obscurePassword = !_obscurePassword),
-                      ),
-                    ),
-                    validator: (v) => (v == null || v.isEmpty)
-                        ? l10n.authErrorWeakPassword
-                        : null,
-                  ),
-                  const SizedBox(height: 8),
-
-                  // Zapomniane hasło
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton(
-                      onPressed: () => _showResetDialog(context, l10n),
-                      child: Text(l10n.authForgotPassword),
-                    ),
-                  ),
-
-                  // Komunikat błędu
-                  if (_errorMessage != null) ...[
-                    const SizedBox(height: 8),
-                    Text(_errorMessage!,
-                        style: TextStyle(color: theme.colorScheme.error)),
-                  ],
-                  const SizedBox(height: 12),
-
-                  // Przycisk logowania
-                  GradientButton(
-                    onPressed: (_loading || _isLocked) ? null : _submit,
-                    child: _loading
-                        ? const SizedBox(
-                            height: 20,
-                            width: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                          )
-                        : Text(l10n.authLoginButton),
-                  ),
-                  const SizedBox(height: 12),
-
-                  // Separator
-                  Row(
-                    children: [
-                      const Expanded(child: Divider()),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        child: Text(
-                          l10n.authOrSeparator,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.outline,
+                    // Separator
+                    Row(
+                      children: [
+                        Expanded(child: Divider(color: colors.outlineSoft)),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          child: Text(
+                            l10n.authOrSeparator,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
                           ),
                         ),
-                      ),
-                      const Expanded(child: Divider()),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-
-                  // Przycisk Google
-                  OutlinedButton(
-                    onPressed: (_loading || _googleLoading) ? null : _signInWithGoogle,
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(double.infinity, 48),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      backgroundColor: Colors.white,
-                      side: const BorderSide(color: Color(0xFFDDDDDD)),
+                        Expanded(child: Divider(color: colors.outlineSoft)),
+                      ],
                     ),
-                    child: _googleLoading
-                        ? const SizedBox(
-                            height: 20,
-                            width: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              SvgPicture.asset(
-                                'assets/icons/google.svg',
-                                width: 20,
-                                height: 20,
-                              ),
-                              const SizedBox(width: 10),
-                              Text(
-                                l10n.authContinueWithGoogle,
-                                style: const TextStyle(
-                                  color: Color(0xFF3C4043),
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ],
-                          ),
-                  ),
-                  const SizedBox(height: 16),
+                    const SizedBox(height: 20),
 
-                  // Link do rejestracji
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(l10n.authNoAccount),
-                      TextButton(
-                        onPressed: () => context.go(AppRoutes.register),
-                        child: Text(l10n.authRegisterLink),
+                    // Google button
+                    OutlinedButton(
+                      onPressed: (_loading || _googleLoading) ? null : _signInWithGoogle,
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(double.infinity, 52),
+                        backgroundColor: theme.colorScheme.surface,
+                        foregroundColor: theme.colorScheme.onSurface,
+                        side: BorderSide(color: colors.outlineSoft),
                       ),
-                    ],
-                  ),
-                    ],
-                  ),
+                      child: _googleLoading
+                          ? const SizedBox(
+                              height: 20,
+                              width: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                SvgPicture.asset(
+                                  'assets/icons/google.svg',
+                                  width: 20,
+                                  height: 20,
+                                ),
+                                const SizedBox(width: 10),
+                                Text(
+                                  l10n.authContinueWithGoogle,
+                                  style: theme.textTheme.titleSmall?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    // Link to registration
+                    AuthSwitchRow(
+                      question: l10n.authNoAccount,
+                      action: l10n.authRegisterLink,
+                      onPressed: () => context.go(AppRoutes.register),
+                    ),
+                  ],
                 ),
               ),
             ),
           ),
-        ],
         ),
       ),
     );

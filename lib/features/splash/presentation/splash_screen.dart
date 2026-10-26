@@ -2,10 +2,12 @@ import 'dart:math' as math;
 import 'dart:ui';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../core/services/migration_service.dart';
 import '../../pets/data/pet_repository.dart';
 
 class SplashScreen extends ConsumerStatefulWidget {
@@ -65,7 +67,10 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     for (final pet in pets) {
       final url = pet.photoUrl as String?;
       if (url != null && url.isNotEmpty) {
-        precacheImage(CachedNetworkImageProvider(url, cacheKey: 'pet_${pet.id}'), context);
+        // Download to disk via flutter_cache_manager – persists across sessions.
+        DefaultCacheManager().downloadFile(url);
+        // Decode into memory – ready immediately once loaded.
+        precacheImage(CachedNetworkImageProvider(url), context);
       }
     }
   }
@@ -126,7 +131,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                               borderRadius: BorderRadius.circular(14),
                               boxShadow: [
                                 BoxShadow(
-                                  color: const Color(0xFFC997F3).withOpacity(0.6),
+                                  color: const Color(0xFFC997F3).withValues(alpha: 0.6),
                                   blurRadius: 14,
                                   spreadRadius: 3,
                                 ),
@@ -151,7 +156,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                                       'assets/icons/paw.svg',
                                       width: 36,
                                       colorFilter: ColorFilter.mode(
-                                        const Color(0xFF5E1FA8).withOpacity(0.5),
+                                        const Color(0xFF5E1FA8).withValues(alpha: 0.5),
                                         BlendMode.srcIn,
                                       ),
                                     ),
@@ -184,6 +189,9 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
 
   @override
   Widget build(BuildContext context) {
+    // Run the one-time data migration to the shared model.
+    ref.watch(dataMigrationProvider);
+
     final pets = ref.watch(petsStreamProvider).valueOrNull ?? [];
     if (pets.isNotEmpty) _precachePetPhotos(pets);
 
@@ -210,7 +218,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                       'assets/icons/paw.svg',
                       width: 105,
                       colorFilter: ColorFilter.mode(
-                        Colors.white.withOpacity(0.1),
+                        Colors.white.withValues(alpha: 0.1),
                         BlendMode.srcIn,
                       ),
                     ),
@@ -230,7 +238,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                       'assets/icons/paw.svg',
                       width: 95,
                       colorFilter: ColorFilter.mode(
-                        Colors.white.withOpacity(0.1),
+                        Colors.white.withValues(alpha: 0.1),
                         BlendMode.srcIn,
                       ),
                     ),
@@ -250,7 +258,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                       'assets/icons/paw.svg',
                       width: 100,
                       colorFilter: ColorFilter.mode(
-                        Colors.white.withOpacity(0.1),
+                        Colors.white.withValues(alpha: 0.1),
                         BlendMode.srcIn,
                       ),
                     ),
@@ -270,7 +278,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                       'assets/icons/paw.svg',
                       width: 100,
                       colorFilter: ColorFilter.mode(
-                        Colors.white.withOpacity(0.1),
+                        Colors.white.withValues(alpha: 0.1),
                         BlendMode.srcIn,
                       ),
                     ),
@@ -314,7 +322,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                         borderRadius: BorderRadius.circular(200),
                         boxShadow: [
                           BoxShadow(
-                            color: const Color(0xFFD4A8FF).withOpacity(0.15),
+                            color: const Color(0xFFD4A8FF).withValues(alpha: 0.15),
                             blurRadius: 60,
                             spreadRadius: 20,
                           ),

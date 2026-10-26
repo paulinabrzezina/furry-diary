@@ -81,36 +81,36 @@ void main() {
   group('nextDate', () {
     final base = DateTime(2025, 1, 15, 10, 0);
 
-    test('hours — adds correct hours', () {
+    test('hours – adds correct hours', () {
       expect(_every8h.nextDate(base), DateTime(2025, 1, 15, 18, 0));
     });
 
-    test('days — adds one day', () {
+    test('days – adds one day', () {
       expect(_daily.nextDate(base), DateTime(2025, 1, 16, 10, 0));
     });
 
-    test('weeks — adds seven days', () {
+    test('weeks – adds seven days', () {
       expect(_weekly.nextDate(base), DateTime(2025, 1, 22, 10, 0));
     });
 
-    test('months — same day next month', () {
+    test('months – same day next month', () {
       expect(_monthly.nextDate(base), DateTime(2025, 2, 15, 10, 0));
     });
 
-    test('years — same day next year', () {
+    test('years – same day next year', () {
       expect(_yearly.nextDate(base), DateTime(2026, 1, 15, 10, 0));
     });
 
-    test('months — Jan 31 overflows to Mar 3 (Dart overflow behaviour)', () {
+    test('months – Jan 31 clamps to the end of February (no overflow)', () {
       final jan31 = DateTime(2025, 1, 31);
-      // DateTime(2025, 2, 31) → Dart normalises to 2025-03-03
-      expect(_monthly.nextDate(jan31), DateTime(2025, 3, 3));
+      // Plain DateTime(2025, 2, 31) would normalise to 2025-03-03.
+      expect(_monthly.nextDate(jan31), DateTime(2025, 2, 28));
     });
   });
 
   // ── generateOccurrencesForRange ────────────────────────────────────────────
 
-  group('generateOccurrencesForRange — daily', () {
+  group('generateOccurrencesForRange – daily', () {
     final template = DateTime(2025, 4, 1);
     final from = DateTime(2025, 4, 10);
     final to = DateTime(2025, 4, 13);
@@ -158,7 +158,7 @@ void main() {
       expect(dates, [DateTime(2025, 4, 10), DateTime(2025, 4, 13)]);
     });
 
-    test('respects endDate — stops before end', () {
+    test('respects endDate – stops before end', () {
       final config = RecurrenceConfig(
         type: RecurrenceType.fixed,
         interval: 1,
@@ -189,7 +189,7 @@ void main() {
     });
   });
 
-  group('generateOccurrencesForRange — weekly', () {
+  group('generateOccurrencesForRange – weekly', () {
     test('returns weekly occurrences in range', () {
       final dates = _weekly.generateOccurrencesForRange(
         templateDateTime: DateTime(2025, 4, 1),
@@ -206,7 +206,7 @@ void main() {
     });
   });
 
-  group('generateOccurrencesForRange — monthly', () {
+  group('generateOccurrencesForRange – monthly', () {
     test('returns monthly occurrences across year boundary', () {
       final dates = _monthly.generateOccurrencesForRange(
         templateDateTime: DateTime(2025, 11, 15),
@@ -236,7 +236,7 @@ void main() {
     });
   });
 
-  group('generateOccurrencesForRange — yearly', () {
+  group('generateOccurrencesForRange – yearly', () {
     test('returns yearly occurrences', () {
       final dates = _yearly.generateOccurrencesForRange(
         templateDateTime: DateTime(2023, 6, 10),
@@ -247,7 +247,7 @@ void main() {
     });
   });
 
-  group('generateOccurrencesForRange — hours', () {
+  group('generateOccurrencesForRange – hours', () {
     test('returns 8-hour occurrences within one day', () {
       final dates = _every8h.generateOccurrencesForRange(
         templateDateTime: DateTime(2025, 4, 10, 8, 0),

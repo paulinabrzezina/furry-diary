@@ -5,13 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
-import 'package:permission_handler/permission_handler.dart';
 
 import '../../../core/providers/locale_provider.dart';
 import '../../../core/providers/onboarding_provider.dart';
 import '../../../core/router/app_router.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../shared/widgets/gradient_button.dart';
+import '../../../core/theme/app_theme.dart';
 
 class OnboardingScreen extends ConsumerStatefulWidget {
   const OnboardingScreen({super.key});
@@ -24,7 +24,10 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   final _pageController = PageController();
   int _currentPage = 0;
 
-  bool? _notificationsGranted;
+  // Onboarding has 2 steps: language (0) and add-pet (1). Notification
+  // permission is NOT requested here – it's asked lazily when the user sets the
+  // first reminder (NotificationService.ensurePermission), with real context.
+  static const _lastPage = 1;
 
   @override
   void dispose() {
@@ -33,7 +36,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   }
 
   void _next() {
-    if (_currentPage < 2) {
+    if (_currentPage < _lastPage) {
       _pageController.nextPage(
         duration: const Duration(milliseconds: 300),
         curve: Curves.easeInOut,
@@ -45,7 +48,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
 
   Future<void> _finish() async {
     await completeOnboarding();
-    // Invalidate provider tak żeby router natychmiast widział nową wartość
+    // Invalidate the provider so the router sees the new value immediately
     ref.invalidate(onboardingDoneProvider);
     if (mounted) context.go(AppRoutes.home);
   }
@@ -54,123 +57,60 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     await completeOnboarding();
     ref.invalidate(onboardingDoneProvider);
     if (!mounted) return;
-    // Przechodzimy do home jako bazy stosu, a po klatce pushujemy formularz
+    // Go to home as the stack base, then push the form after a frame
     context.go(AppRoutes.home);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) context.push(AppRoutes.petAdd);
     });
   }
 
-  Future<void> _requestNotifications() async {
-    final status = await Permission.notification.request();
-    setState(() => _notificationsGranted = status.isGranted);
-  }
-
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final colorScheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    // The app's lavender (or dark) ground with faint blurred paws: white on
+    // the light ground, a barely-there violet tint on the dark one.
+    final pawColor = isDark
+        ? AppTheme.accentOnDark.withValues(alpha: 0.06)
+        : AppTheme.accent.withValues(alpha: 0.07);
 
     return Scaffold(
       body: DecoratedBox(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Color(0xFFE8D0FF), Color(0xFFF8F0FF)],
-          ),
+        decoration: BoxDecoration(
+          gradient: isDark ? AppTheme.gradientDark : AppTheme.gradientLight,
         ),
         child: Stack(
           children: [
             Positioned(
               top: 100,
               left: -5,
-              child: RepaintBoundary(
-                child: ImageFiltered(
-                  imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                  child: Transform.rotate(
-                    angle: -30 * math.pi / 180,
-                    child: SvgPicture.asset(
-                      'assets/icons/paw.svg',
-                      width: 105,
-                      colorFilter: ColorFilter.mode(
-                        Colors.white.withValues(alpha: 0.35),
-                        BlendMode.srcIn,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+              child: _BackgroundPaw(size: 105, angle: -30, color: pawColor),
             ),
             Positioned(
               top: 120,
               right: -42,
-              child: RepaintBoundary(
-                child: ImageFiltered(
-                  imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                  child: Transform.rotate(
-                    angle: 20 * math.pi / 180,
-                    child: SvgPicture.asset(
-                      'assets/icons/paw.svg',
-                      width: 95,
-                      colorFilter: ColorFilter.mode(
-                        Colors.white.withValues(alpha: 0.35),
-                        BlendMode.srcIn,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+              child: _BackgroundPaw(size: 95, angle: 20, color: pawColor),
             ),
             Positioned(
               left: -20,
               bottom: 110,
-              child: RepaintBoundary(
-                child: ImageFiltered(
-                  imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                  child: Transform.rotate(
-                    angle: 25 * math.pi / 180,
-                    child: SvgPicture.asset(
-                      'assets/icons/paw.svg',
-                      width: 100,
-                      colorFilter: ColorFilter.mode(
-                        Colors.white.withValues(alpha: 0.85),
-                        BlendMode.srcIn,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+              child: _BackgroundPaw(size: 100, angle: 25, color: pawColor),
             ),
             Positioned(
               right: -20,
               bottom: 40,
-              child: RepaintBoundary(
-                child: ImageFiltered(
-                  imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                  child: Transform.rotate(
-                    angle: -25 * math.pi / 180,
-                    child: SvgPicture.asset(
-                      'assets/icons/paw.svg',
-                      width: 100,
-                      colorFilter: ColorFilter.mode(
-                        Colors.white.withValues(alpha: 0.85),
-                        BlendMode.srcIn,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+              child: _BackgroundPaw(size: 100, angle: -25, color: pawColor),
             ),
             SafeArea(
               child: Column(
           children: [
-            // Kropki postępu
+            // Progress dots
             Padding(
               padding: const EdgeInsets.only(top: 24, bottom: 8),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
-                children: List.generate(3, (i) {
+                children: List.generate(_lastPage + 1, (i) {
                   final isActive = i == _currentPage;
                   return AnimatedContainer(
                     duration: const Duration(milliseconds: 250),
@@ -188,7 +128,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
               ),
             ),
 
-            // Strony
+            // Pages
             Expanded(
               child: PageView(
                 controller: _pageController,
@@ -196,12 +136,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                 onPageChanged: (i) => setState(() => _currentPage = i),
                 children: [
                   _Step1Language(l10n: l10n),
-                  _Step2Notifications(
-                    l10n: l10n,
-                    granted: _notificationsGranted,
-                    onRequest: _requestNotifications,
-                  ),
-                  _Step3Pet(
+                  _Step2Pet(
                     l10n: l10n,
                     onAddPet: _finishAndAddPet,
                   ),
@@ -209,20 +144,22 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
               ),
             ),
 
-            // Przyciski nawigacji
+            // Navigation buttons
             Padding(
-              padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
               child: Column(
                 children: [
                   GradientButton(
                     onPressed: _next,
                     child: Text(
-                      _currentPage == 2 ? l10n.onboardingFinish : l10n.onboardingNext,
+                      _currentPage == _lastPage
+                          ? l10n.onboardingFinish
+                          : l10n.onboardingNext,
                     ),
                   ),
-                  // "Pomiń" na krokach 1 i 2 przechodzi do następnego kroku;
-                  // na kroku 3 nie ma sensu (jest "Zaczynamy")
-                  if (_currentPage < 2) ...[
+                  // "Skip" advances to the next step; on the last step it makes
+                  // no sense (there's "Get started").
+                  if (_currentPage < _lastPage) ...[
                     const SizedBox(height: 8),
                     TextButton(
                       onPressed: _next,
@@ -246,6 +183,38 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   }
 }
 
+/// Blurred paw used as background decoration.
+class _BackgroundPaw extends StatelessWidget {
+  const _BackgroundPaw({
+    required this.size,
+    required this.angle,
+    required this.color,
+  });
+
+  final double size;
+
+  /// Rotation in degrees.
+  final double angle;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return RepaintBoundary(
+      child: ImageFiltered(
+        imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+        child: Transform.rotate(
+          angle: angle * math.pi / 180,
+          child: SvgPicture.asset(
+            'assets/icons/paw.svg',
+            width: size,
+            colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 // ─── Shared animal icon with gradient + white glow ──────────────────────────
 
 class _AnimalIcon extends StatelessWidget {
@@ -254,27 +223,33 @@ class _AnimalIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return SizedBox(
       width: 108,
       height: 108,
       child: Stack(
         alignment: Alignment.center,
         children: [
-          ImageFiltered(
-            imageFilter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-            child: SvgPicture.asset(
-              assetPath,
-              width: 88,
-              height: 88,
-              colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn),
+          // White glow lifts the icon off the light ground; on the dark one
+          // it would read as a grey smudge, so it is skipped there.
+          if (!isDark)
+            ImageFiltered(
+              imageFilter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+              child: SvgPicture.asset(
+                assetPath,
+                width: 88,
+                height: 88,
+                colorFilter:
+                    const ColorFilter.mode(Colors.white, BlendMode.srcIn),
+              ),
             ),
-          ),
           ShaderMask(
             shaderCallback: (bounds) => LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
-              colors: [colorScheme.primary, const Color(0xFF571C90)],
+              colors: isDark
+                  ? const [AppTheme.accentOnDark, AppTheme.accentBright]
+                  : const [AppTheme.accentBright, AppTheme.accent],
             ).createShader(bounds),
             blendMode: BlendMode.srcIn,
             child: SvgPicture.asset(
@@ -290,7 +265,7 @@ class _AnimalIcon extends StatelessWidget {
   }
 }
 
-// ─── Krok 1: Język ──────────────────────────────────────────────────────────
+// ─── Step 1: Language ───────────────────────────────────────────────────────
 
 class _Step1Language extends ConsumerWidget {
   const _Step1Language({required this.l10n});
@@ -325,9 +300,9 @@ class _Step1Language extends ConsumerWidget {
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 40),
-          _LanguageOption(label: 'Polski', languageCode: 'pl'),
+          const _LanguageOption(label: 'Polski', languageCode: 'pl'),
           const SizedBox(height: 12),
-          _LanguageOption(label: 'English', languageCode: 'en'),
+          const _LanguageOption(label: 'English', languageCode: 'en'),
         ],
       ),
     );
@@ -347,123 +322,51 @@ class _LanguageOption extends ConsumerWidget {
     );
     final colorScheme = Theme.of(context).colorScheme;
 
-    return GestureDetector(
-      onTap: () => setLocale(ref, Locale(languageCode)),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: selected ? colorScheme.primary : colorScheme.outlineVariant,
-            width: selected ? 2 : 1,
-          ),
-          color: selected ? colorScheme.primary.withValues(alpha: 0.08) : null,
-        ),
-        child: Row(
-          children: [
-            Text(
-              label,
-              style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                    fontWeight:
-                        selected ? FontWeight.w600 : FontWeight.normal,
-                    color: selected
-                        ? colorScheme.primary
-                        : colorScheme.onSurface,
-                  ),
+    // White rounded card like the rest of the app; the selected one gets an
+    // accent border and a check.
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: GestureDetector(
+        onTap: () => setLocale(ref, Locale(languageCode)),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          height: 60,
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          decoration: BoxDecoration(
+            color: colorScheme.surface,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: selected ? colorScheme.primary : Colors.transparent,
+              width: 2,
             ),
-            const Spacer(),
-            if (selected)
-              Icon(Icons.check_circle, color: colorScheme.primary, size: 22),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ─── Krok 2: Powiadomienia ───────────────────────────────────────────────────
-
-class _Step2Notifications extends StatelessWidget {
-  const _Step2Notifications({
-    required this.l10n,
-    required this.granted,
-    required this.onRequest,
-  });
-
-  final AppLocalizations l10n;
-  final bool? granted;
-  final VoidCallback onRequest;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24),
-      child: Column(
-        children: [
-          const SizedBox(height: 32),
-          const _AnimalIcon(assetPath: 'assets/images/species/dog.svg'),
-          const SizedBox(height: 32),
-          Text(
-            l10n.onboardingStep2Title,
-            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.bold,
-                ),
-            textAlign: TextAlign.center,
           ),
-          const SizedBox(height: 12),
-          Text(
-            l10n.onboardingStep2Subtitle,
-            style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                  color: colorScheme.onSurface.withValues(alpha: 0.65),
-                ),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 40),
-          if (granted == null)
-            OutlinedButton.icon(
-              onPressed: onRequest,
-              icon: const Icon(Icons.notifications_active_outlined),
-              label: Text(l10n.onboardingStep2Allow),
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size(double.infinity, 48),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
+          child: Row(
+            children: [
+              Text(
+                label,
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: selected
+                          ? colorScheme.primary
+                          : colorScheme.onSurface,
+                    ),
               ),
-            )
-          else if (granted == true)
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(Icons.check_circle, color: Colors.green.shade600),
-                const SizedBox(width: 8),
-                Text(
-                  l10n.onboardingStep2Allowed,
-                  style: TextStyle(
-                      color: Colors.green.shade700,
-                      fontWeight: FontWeight.w600),
-                ),
-              ],
-            )
-          else
-            Text(
-              l10n.onboardingStep2Denied,
-              style: TextStyle(color: colorScheme.error),
-              textAlign: TextAlign.center,
-            ),
-        ],
+              const Spacer(),
+              if (selected)
+                Icon(Icons.check_circle, color: colorScheme.primary, size: 24),
+            ],
+          ),
+        ),
       ),
     );
   }
 }
 
-// ─── Krok 3: Dodaj zwierzaka ─────────────────────────────────────────────────
+// ─── Step 2: Add a pet ──────────────────────────────────────────────────────
 
-class _Step3Pet extends StatelessWidget {
-  const _Step3Pet({required this.l10n, required this.onAddPet});
+class _Step2Pet extends StatelessWidget {
+  const _Step2Pet({required this.l10n, required this.onAddPet});
 
   final AppLocalizations l10n;
   final VoidCallback onAddPet;
@@ -480,7 +383,7 @@ class _Step3Pet extends StatelessWidget {
           const _AnimalIcon(assetPath: 'assets/images/species/rabbit.svg'),
           const SizedBox(height: 32),
           Text(
-            l10n.onboardingStep3Title,
+            l10n.onboardingStep2Title,
             style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                   fontWeight: FontWeight.bold,
                 ),
@@ -488,7 +391,7 @@ class _Step3Pet extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           Text(
-            l10n.onboardingStep3Subtitle,
+            l10n.onboardingStep2Subtitle,
             style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                   color: colorScheme.onSurface.withValues(alpha: 0.65),
                 ),
@@ -508,10 +411,13 @@ class _Step3Pet extends StatelessWidget {
             ),
             label: Text(l10n.petAddButton),
             style: OutlinedButton.styleFrom(
-              minimumSize: const Size(double.infinity, 48),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
+              minimumSize: const Size(double.infinity, 52),
+              backgroundColor: colorScheme.surface,
+              side: BorderSide(color: colorScheme.primary, width: 1.5),
+              textStyle: Theme.of(context)
+                  .textTheme
+                  .titleSmall
+                  ?.copyWith(fontWeight: FontWeight.w700),
             ),
           ),
         ],

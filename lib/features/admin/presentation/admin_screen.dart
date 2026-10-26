@@ -1,15 +1,19 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/providers/user_provider.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/router/app_router.dart';
+import '../../../core/utils/save_with_timeout.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../auth/domain/user_model.dart';
 import '../../auth/domain/user_role.dart';
 import '../../../shared/widgets/dialog_actions.dart';
 import '../../../shared/widgets/error_view.dart';
 import '../../../shared/widgets/gradient_app_bar.dart';
+import '../../../shared/widgets/grouped_card.dart';
 import '../data/admin_providers.dart';
 import '../data/admin_repository.dart';
 import '../domain/i_admin_repository.dart';
@@ -21,9 +25,9 @@ class AdminScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final profile = ref.watch(currentUserProfileProvider).valueOrNull;
     if (profile == null || !profile.isAdmin) {
-      return Scaffold(
+      return const Scaffold(
         appBar: GradientAppBar(),
-        body: const Center(child: Icon(Icons.lock_outline, size: 48)),
+        body: Center(child: Icon(Icons.lock_outline, size: 48)),
       );
     }
 
@@ -33,143 +37,180 @@ class AdminScreen extends ConsumerWidget {
     final privacyUrl = ref.watch(privacyPolicyUrlProvider).valueOrNull;
     final minVersion = ref.watch(minVersionCodeProvider).valueOrNull ?? 0;
 
+    final editIcon = Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: Icon(Icons.edit_outlined,
+          size: 20, color: Theme.of(context).colorScheme.onSurfaceVariant),
+    );
+
     return Scaffold(
       appBar: GradientAppBar(title: Text(l10n.adminTitle)),
-      body: SafeArea(top: false, child: Column(
-        children: [
-          ListTile(
-            leading: Icon(Icons.medication_outlined,
-                color: Theme.of(context).colorScheme.primary),
-            title: Text(l10n.adminProductsTitle),
-            subtitle: Text(l10n.adminProductsSubtitle),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => context.push(AppRoutes.adminProducts),
-          ),
-          const Divider(height: 1),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                l10n.adminPrivacyPolicySection,
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: Theme.of(context).colorScheme.outline,
-                      letterSpacing: 1,
-                    ),
+      body: SafeArea(
+        top: false,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(AppTheme.screenGutter, 0, AppTheme.screenGutter, 24),
+          children: [
+            const SizedBox(height: 8),
+            GroupCard(children: [
+              GroupRow(
+                icon: Icons.medication_outlined,
+                title: l10n.adminProductsTitle,
+                subtitle: l10n.adminProductsSubtitle,
+                onTap: () => context.push(AppRoutes.adminProducts),
               ),
-            ),
-          ),
-          ListTile(
-            leading: Icon(Icons.privacy_tip_outlined,
-                color: Theme.of(context).colorScheme.primary),
-            title: Text(l10n.adminPrivacyPolicyUrl),
-            subtitle: privacyUrl != null && privacyUrl.isNotEmpty
-                ? Text(privacyUrl,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall)
-                : null,
-            trailing: const Icon(Icons.edit_outlined),
-            onTap: () => showDialog<void>(
-              context: context,
-              builder: (_) => _PrivacyUrlDialog(
-                repo: ref.read(adminRepositoryProvider),
-                currentUrl: privacyUrl,
-              ),
-            ),
-          ),
-          const Divider(height: 1),
-          ListTile(
-            leading: Icon(Icons.system_update_outlined,
-                color: Theme.of(context).colorScheme.primary),
-            title: Text(l10n.adminMinVersionCode),
-            subtitle: Text(
-              minVersion > 0 ? minVersion.toString() : '—',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            trailing: const Icon(Icons.edit_outlined),
-            onTap: () => showDialog<void>(
-              context: context,
-              builder: (_) => _MinVersionDialog(
-                repo: ref.read(adminRepositoryProvider),
-                current: minVersion,
-              ),
-            ),
-          ),
-          const Divider(height: 1),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                l10n.adminUsersSection,
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: Theme.of(context).colorScheme.outline,
-                      letterSpacing: 1,
-                    ),
-              ),
-            ),
-          ),
-          Expanded(child: _usersList(usersAsync)),
-        ],
-      )),
-    );
-  }
+            ]),
 
-  Widget _usersList(AsyncValue<List<AppUser>> usersAsync) {
-    return usersAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => ErrorView(error: e),
-        data: (users) => ListView.separated(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          itemCount: users.length,
-          separatorBuilder: (_, __) => const Divider(height: 1),
-          itemBuilder: (_, i) => _UserTile(user: users[i]),
+            SectionLabel(l10n.adminPrivacyPolicySection),
+            GroupCard(children: [
+              GroupRow(
+                icon: Icons.privacy_tip_outlined,
+                title: l10n.adminPrivacyPolicyUrl,
+                subtitle: privacyUrl != null && privacyUrl.isNotEmpty
+                    ? privacyUrl
+                    : null,
+                trailing: editIcon,
+                onTap: () => showDialog<void>(
+                  context: context,
+                  builder: (_) => _PrivacyUrlDialog(
+                    repo: ref.read(adminRepositoryProvider),
+                    currentUrl: privacyUrl,
+                  ),
+                ),
+              ),
+              GroupRow(
+                icon: Icons.system_update_outlined,
+                title: l10n.adminMinVersionCode,
+                subtitle: minVersion > 0 ? minVersion.toString() : '–',
+                trailing: editIcon,
+                onTap: () => showDialog<void>(
+                  context: context,
+                  builder: (_) => _MinVersionDialog(
+                    repo: ref.read(adminRepositoryProvider),
+                    current: minVersion,
+                  ),
+                ),
+              ),
+            ]),
+
+            SectionLabel(l10n.adminUsersSection),
+            usersAsync.when(
+              loading: () => const Padding(
+                padding: EdgeInsets.all(24),
+                child: Center(child: CircularProgressIndicator()),
+              ),
+              error: (e, _) => ErrorView(error: e),
+              data: (users) => GroupCard(
+                children: [for (final u in users) _UserTile(user: u)],
+              ),
+            ),
+          ],
         ),
-      );
+      ),
+    );
   }
 }
 
-class _UserTile extends ConsumerWidget {
+class _UserTile extends ConsumerStatefulWidget {
   const _UserTile({required this.user});
   final AppUser user;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_UserTile> createState() => _UserTileState();
+}
+
+class _UserTileState extends ConsumerState<_UserTile> {
+  bool _deleting = false;
+
+  Future<void> _confirmDelete(AppLocalizations l10n) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.adminUserDeleteTitle),
+        content: Text(l10n.adminUserDeleteConfirm(widget.user.email)),
+        actions: [
+          DialogActions(
+            cancelLabel: l10n.commonCancel,
+            actionLabel: l10n.commonDelete,
+            onCancel: () => Navigator.pop(ctx, false),
+            onAction: () => Navigator.pop(ctx, true),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _deleting = true);
+    try {
+      await ref.read(adminRepositoryProvider).deleteUser(widget.user.id);
+    } finally {
+      if (mounted) setState(() => _deleting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final repo = ref.read(adminRepositoryProvider);
+    final currentUid = FirebaseAuth.instance.currentUser?.uid;
+    final isSelf = widget.user.id == currentUid;
 
-    return ListTile(
-      leading: CircleAvatar(
-        backgroundColor: user.isAdmin
-            ? Theme.of(context).colorScheme.primary
-            : Theme.of(context).colorScheme.secondaryContainer,
+    final scheme = Theme.of(context).colorScheme;
+
+    return GroupRow(
+      leading: Container(
+        width: 38,
+        height: 38,
+        decoration: BoxDecoration(
+          color: widget.user.isAdmin ? scheme.primary : AppColors.of(context).track,
+          shape: BoxShape.circle,
+        ),
         child: Icon(
-          user.isAdmin ? Icons.admin_panel_settings : Icons.person_outline,
+          widget.user.isAdmin
+              ? Icons.admin_panel_settings_outlined
+              : Icons.person_outline,
           size: 20,
-          color: user.isAdmin
-              ? Theme.of(context).colorScheme.onPrimary
-              : Theme.of(context).colorScheme.onSecondaryContainer,
+          color: widget.user.isAdmin ? scheme.onPrimary : scheme.onSurfaceVariant,
         ),
       ),
-      title: Text(
-        user.email,
-        style: Theme.of(context).textTheme.bodyMedium,
+      title: widget.user.email,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _RoleDropdown(
+            user: widget.user,
+            onChanged: (role) => repo.setUserRole(widget.user.id, role),
+          ),
+          const SizedBox(width: 4),
+          // Own account can't be deleted – an empty slot keeps the role
+          // pills aligned with the other rows.
+          if (isSelf)
+            const SizedBox(width: 48)
+          else
+            _deleting
+                ? const SizedBox(
+                    width: 48,
+                    child: Center(
+                      child: SizedBox.square(
+                        dimension: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    ),
+                  )
+                : IconButton(
+                    icon: Icon(
+                      Icons.delete_forever_outlined,
+                      size: 20,
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                    tooltip: l10n.adminUserDeleteTitle,
+                    onPressed: () => _confirmDelete(l10n),
+                  ),
+        ],
       ),
-      subtitle: Text(
-        user.isAdmin ? l10n.adminRoleAdmin : l10n.adminRoleUser,
-        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: user.isAdmin
-                  ? Theme.of(context).colorScheme.primary
-                  : Theme.of(context).colorScheme.outline,
-            ),
-      ),
-      trailing: _RoleDropdown(user: user, onChanged: (role) => repo.setUserRole(user.id, role)),
     );
   }
 }
 
-// ── Dialog: URL polityki prywatności ─────────────────────────────────────────
+// ── Dialog: privacy policy URL ───────────────────────────────────────────────
 
 class _PrivacyUrlDialog extends StatefulWidget {
   const _PrivacyUrlDialog({required this.repo, this.currentUrl});
@@ -228,8 +269,10 @@ class _PrivacyUrlDialogState extends State<_PrivacyUrlDialog> {
             setState(() => _loading = true);
             final navigator = Navigator.of(context);
             final messenger = ScaffoldMessenger.of(context);
+            final errorColor = Theme.of(context).colorScheme.error;
             try {
-              await widget.repo.setPrivacyPolicyUrl(_ctrl.text.trim());
+              await saveWithTimeout(
+                  widget.repo.setPrivacyPolicyUrl(_ctrl.text.trim()));
               if (mounted) {
                 navigator.pop();
                 messenger.showSnackBar(
@@ -240,7 +283,7 @@ class _PrivacyUrlDialogState extends State<_PrivacyUrlDialog> {
               if (mounted) {
                 setState(() => _loading = false);
                 messenger.showSnackBar(
-                  SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
+                  SnackBar(content: Text(e.toString()), backgroundColor: errorColor),
                 );
               }
             }
@@ -251,7 +294,7 @@ class _PrivacyUrlDialogState extends State<_PrivacyUrlDialog> {
   }
 }
 
-// ── Dialog: minimalny versionCode ────────────────────────────────────────────
+// ── Dialog: minimum versionCode ──────────────────────────────────────────────
 
 class _MinVersionDialog extends StatefulWidget {
   const _MinVersionDialog({required this.repo, required this.current});
@@ -310,8 +353,10 @@ class _MinVersionDialogState extends State<_MinVersionDialog> {
             setState(() => _loading = true);
             final navigator = Navigator.of(context);
             final messenger = ScaffoldMessenger.of(context);
+            final errorColor = Theme.of(context).colorScheme.error;
             try {
-              await widget.repo.setMinVersionCode(int.parse(_ctrl.text.trim()));
+              await saveWithTimeout(
+                  widget.repo.setMinVersionCode(int.parse(_ctrl.text.trim())));
               if (mounted) {
                 navigator.pop();
                 messenger.showSnackBar(
@@ -322,7 +367,7 @@ class _MinVersionDialogState extends State<_MinVersionDialog> {
               if (mounted) {
                 setState(() => _loading = false);
                 messenger.showSnackBar(
-                  SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
+                  SnackBar(content: Text(e.toString()), backgroundColor: errorColor),
                 );
               }
             }
@@ -333,7 +378,7 @@ class _MinVersionDialogState extends State<_MinVersionDialog> {
   }
 }
 
-// ── Lista użytkowników ────────────────────────────────────────────────────────
+// ── User list ─────────────────────────────────────────────────────────────────
 
 class _RoleDropdown extends StatelessWidget {
   const _RoleDropdown({required this.user, required this.onChanged});
@@ -343,10 +388,25 @@ class _RoleDropdown extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    return DropdownButton<UserRole>(
+    final scheme = Theme.of(context).colorScheme;
+    final isAdmin = user.role == UserRole.admin;
+    // Role as a small pill: accent tint for admins, track grey for users.
+    return Container(
+      padding: const EdgeInsets.only(left: 10, right: 4),
+      decoration: BoxDecoration(
+        color: isAdmin ? scheme.primaryContainer : AppColors.of(context).track,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: DropdownButton<UserRole>(
       value: user.role,
       underline: const SizedBox.shrink(),
       isDense: true,
+      borderRadius: BorderRadius.circular(16),
+      icon: const Icon(Icons.expand_more_rounded, size: 18),
+      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+            fontWeight: FontWeight.w700,
+            color: isAdmin ? scheme.onPrimaryContainer : scheme.onSurface,
+          ),
       items: [
         DropdownMenuItem(value: UserRole.user, child: Text(l10n.adminRoleUser)),
         DropdownMenuItem(value: UserRole.admin, child: Text(l10n.adminRoleAdmin)),
@@ -354,6 +414,7 @@ class _RoleDropdown extends StatelessWidget {
       onChanged: (v) {
         if (v != null) onChanged(v);
       },
+      ),
     );
   }
 }

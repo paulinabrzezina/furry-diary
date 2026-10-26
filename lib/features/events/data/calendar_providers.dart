@@ -1,67 +1,82 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/providers/auth_provider.dart';
 import '../domain/event_model.dart';
-import '../domain/recurrence_config.dart' show generateVirtualEvents;
 import 'event_repository.dart';
 
-/// Wybrany dzień w kalendarzu — używany też przez MainShell do FAB.
+/// Regular events for a given month – an on-demand (per-month) query,
+/// independent of the main feed window so the calendar can show any month
+/// (including historical ones). autoDispose: released after leaving the month.
+final _regularEventsForMonthProvider =
+    StreamProvider.autoDispose.family<List<PetEvent>, DateTime>((ref, month) {
+  final user = ref.watch(authUserProvider).valueOrNull;
+  if (user == null) return const Stream.empty();
+  return ref
+      .watch(eventRepositoryProvider)
+      .watchEventsForMonth(month.year, month.month);
+});
+
+/// Selected day in the calendar – also used by MainShell for the FAB.
 final calendarSelectedDayProvider = StateProvider<DateTime?>((ref) => null);
 
-/// Fokusowany miesiąc kalendarza (widok tabeli).
+/// Focused calendar month (table view).
 final calendarFocusedDayProvider = StateProvider<DateTime>((ref) => DateTime.now());
 
-/// Wirtualne wydarzenia na wyświetlany miesiąc.
-/// Przeliczane tylko gdy zmienią się szablony lub miesiąc — nie przy każdej
-/// emisji streamu zwykłych wydarzeń.
+/// Virtual events for the displayed month.
+/// Recomputed only when the templates or the month change.
 final _virtualEventsForMonthProvider = Provider.autoDispose<List<PetEvent>>((ref) {
   final focused = ref.watch(calendarFocusedDayProvider);
-  final templates = ref.watch(eventTemplatesProvider).valueOrNull ?? [];
   final start = DateTime(focused.year, focused.month);
   final end = DateTime(focused.year, focused.month + 1);
   return generateVirtualEvents(
-    templates: templates,
+    templates: ref.watch(eventTemplatesProvider),
     from: start,
     to: end.subtract(const Duration(microseconds: 1)),
   );
 });
 
-/// Wirtualne wydarzenia na wybrany dzień (family po dacie).
+/// Virtual events for the selected day (family keyed by date).
 final _virtualEventsForDayProvider =
     Provider.autoDispose.family<List<PetEvent>, DateTime>((ref, day) {
-  final templates = ref.watch(eventTemplatesProvider).valueOrNull ?? [];
   final start = DateTime(day.year, day.month, day.day);
   final end = start.add(const Duration(days: 1));
   return generateVirtualEvents(
-    templates: templates,
+    templates: ref.watch(eventTemplatesProvider),
     from: start,
     to: end.subtract(const Duration(microseconds: 1)),
   );
 });
 
-/// Wydarzenia na wyświetlany miesiąc (markery kalendarza).
-/// Scala zwykłe wydarzenia ze streamu z zakeszowanymi wirtualnymi.
-final eventsForMonthProvider = StreamProvider.autoDispose<List<PetEvent>>((ref) {
+/// Events for the displayed month (calendar markers).
+/// Merges regular visible events (own + co-owners') with virtual ones.
+final eventsForMonthProvider =
+    Provider.autoDispose<AsyncValue<List<PetEvent>>>((ref) {
   final virtual = ref.watch(_virtualEventsForMonthProvider);
   final focused = ref.watch(calendarFocusedDayProvider);
+  final month = DateTime(focused.year, focused.month);
 
-  return ref
-      .watch(eventRepositoryProvider)
-      .watchEventsForMonth(focused.year, focused.month)
-      .map((regular) => [...regular, ...virtual]);
+  final regular = ref.watch(_regularEventsForMonthProvider(month));
+  // Series markers are computed locally – show them while the month's
+  // regular events are still loading instead of an empty calendar.
+  if (regular.isLoading && !regular.hasValue) return AsyncData(virtual);
+  return regular.whenData((regular) => [...regular, ...virtual]);
 });
 
-/// Wydarzenia na wybrany dzień.
-/// Scala zwykłe wydarzenia ze streamu z zakeszowanymi wirtualnymi.
+/// Events for the selected day.
+/// Merges regular visible events (own + co-owners') with virtual ones.
 final eventsForDayProvider =
-    StreamProvider.autoDispose.family<List<PetEvent>, DateTime>((ref, day) {
+    Provider.autoDispose.family<AsyncValue<List<PetEvent>>, DateTime>((ref, day) {
   final virtual = ref.watch(_virtualEventsForDayProvider(day));
+  final month = DateTime(day.year, day.month);
+  final start = DateTime(day.year, day.month, day.day);
+  final end = start.add(const Duration(days: 1));
 
-  return ref
-      .watch(eventRepositoryProvider)
-      .watchEventsForDay(day)
-      .map((regular) {
-    final all = [...regular, ...virtual];
-    all.sort((a, b) => a.dateTime.compareTo(b.dateTime));
-    return all;
+  // Reuses the month listener (same family key when browsing days).
+  return ref.watch(_regularEventsForMonthProvider(month)).whenData((monthRegular) {
+    final regular = monthRegular.where((e) =>
+        !e.dateTime.isBefore(start) && e.dateTime.isBefore(end));
+    final list = [...regular, ...virtual];
+    list.sort((a, b) => a.dateTime.compareTo(b.dateTime));
+    return list;
   });
 });

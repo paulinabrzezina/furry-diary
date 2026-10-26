@@ -1,6 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:uuid/uuid.dart';
 
@@ -10,7 +9,8 @@ import '../../../core/services/notification_service.dart';
 import '../domain/event_model.dart';
 import '../domain/event_type.dart';
 import '../domain/i_event_repository.dart';
-import '../domain/recurrence_config.dart' show RecurrenceConfig, RecurrenceType;
+import '../domain/recurrence_config.dart'
+    show RecurrenceConfig, RecurrenceType, RecurrenceUnit;
 
 part 'event_repository.g.dart';
 
@@ -19,39 +19,65 @@ part 'event_repository.g.dart';
 EventRepository eventRepository(EventRepositoryRef ref) =>
     EventRepository(notificationService: ref.watch(notificationServiceProvider));
 
-/// Wspólny provider szablonów — jeden listener Firestore dla całej aplikacji.
-final eventTemplatesProvider = StreamProvider<List<PetEvent>>(
-  (ref) => ref.watch(eventRepositoryProvider).watchTemplates(),
-);
+/// Full stream of series templates visible to the user – a separate query
+/// (isTemplate==true), independent of the time window, because templates generate
+/// virtual occurrences for any month.
+/// Reacts to auth changes – resets when the session changes/is lost.
+final eventTemplatesStreamProvider = StreamProvider<List<PetEvent>>((ref) {
+  final user = ref.watch(authUserProvider).valueOrNull;
+  if (user == null) return const Stream.empty();
+  return ref.watch(eventRepositoryProvider).watchTemplates();
+});
 
-/// Wirtualne nadchodzące wydarzenia — zakeszowane osobno.
-/// Okno 14 dni — zgodne z wymaganiami home page.
+/// Series templates (fixed) – the list used to compute virtual occurrences.
+final eventTemplatesProvider = Provider<List<PetEvent>>((ref) =>
+    ref.watch(eventTemplatesStreamProvider).valueOrNull ?? const []);
+
+/// Window of recent visible events (regular + templates from the last ~90 days
+/// and the future) – feeds the home screen and product suggestions. The calendar
+/// (per-month) and the pet screen (per-pet) have their own queries, so the full
+/// history is available despite this window's limit.
+/// Reacts to auth changes – resets when the session changes/is lost.
+final recentVisibleEventsProvider = StreamProvider<List<PetEvent>>((ref) {
+  final user = ref.watch(authUserProvider).valueOrNull;
+  if (user == null) return const Stream.empty();
+  return ref.watch(eventRepositoryProvider).watchRecentVisible();
+});
+
+/// Regular (non-template) events from the recent-days window.
+final _regularEventsProvider = Provider<List<PetEvent>>((ref) =>
+    (ref.watch(recentVisibleEventsProvider).valueOrNull ?? const [])
+        .where((e) => !e.isTemplate)
+        .toList());
+
+/// Virtual upcoming events – 14-day window (home screen).
 final _virtualUpcomingEventsProvider = Provider<List<PetEvent>>((ref) {
   final now = DateTime.now();
   final horizon = now.add(const Duration(days: 14));
-  final templates = ref.watch(eventTemplatesProvider).valueOrNull ?? [];
   return generateVirtualEvents(
-    templates: templates,
+    templates: ref.watch(eventTemplatesProvider),
     from: now,
     to: horizon,
   ).where((e) => !e.isDone).toList();
 });
 
-/// Wirtualne zaległe wystąpienia z serii fixed — niewykonane w oknie 90 dni wstecz.
-/// Dla każdej serii zwraca wyłącznie najnowsze zaległe wystąpienie.
+/// All overdue events for the home screen:
+/// - regular (one-time + afterDone) not done in the past – all of them,
+/// - from fixed series – the latest overdue occurrence per series (so the list
+///   isn't flooded with every missed dose from 90 days).
 final overdueEventsProvider = Provider<List<PetEvent>>((ref) {
   final now = DateTime.now();
   final from = now.subtract(const Duration(days: 90));
-  final templates = ref.watch(eventTemplatesProvider).valueOrNull ?? [];
-  final all = generateVirtualEvents(
-    templates: templates,
+
+  final virtual = generateVirtualEvents(
+    templates: ref.watch(eventTemplatesProvider),
     from: from,
     to: now,
   ).where((e) => !e.isDone).toList();
 
-  // Jedno (najnowsze) zaległe wystąpienie na serię
+  // One (latest) overdue occurrence per fixed series
   final Map<String, PetEvent> latestPerSeries = {};
-  for (final e in all) {
+  for (final e in virtual) {
     final key = e.templateId ?? e.id;
     final existing = latestPerSeries[key];
     if (existing == null || e.dateTime.isAfter(existing.dateTime)) {
@@ -59,30 +85,46 @@ final overdueEventsProvider = Provider<List<PetEvent>>((ref) {
     }
   }
 
-  final result = latestPerSeries.values.toList();
+  final regular = ref.watch(_regularEventsProvider).where((e) =>
+      !e.isDone && e.dateTime.isBefore(now) && !e.dateTime.isBefore(from));
+
+  final result = [...regular, ...latestPerSeries.values];
   result.sort((a, b) => a.dateTime.compareTo(b.dateTime));
   return result;
 });
 
-/// Globalny stream nadchodzących wydarzeń.
-/// Reaguje na zmiany auth — resetuje się przy zmianie użytkownika.
-final upcomingEventsProvider = StreamProvider<List<PetEvent>>((ref) {
-  final authState = ref.watch(authUserProvider);
-  final user = authState.valueOrNull;
-  if (user == null) return const Stream.empty();
+/// Global list of upcoming events (home screen) – regular + virtual.
+final upcomingEventsProvider = Provider<List<PetEvent>>((ref) {
+  final now = DateTime.now();
+  final horizon = now.add(const Duration(days: 14));
 
-  final virtual = ref.watch(_virtualUpcomingEventsProvider);
+  final regular = ref.watch(_regularEventsProvider).where((e) =>
+      !e.isDone && !e.dateTime.isBefore(now) && !e.dateTime.isAfter(horizon));
+  // Only the nearest occurrence of each series – a daily medication filled
+  // the list with 14 identical rows. The calendar still shows every day.
+  final nextPerSeries = <String, PetEvent>{};
+  for (final e in ref.watch(_virtualUpcomingEventsProvider)) {
+    final prev = nextPerSeries[e.templateId!];
+    if (prev == null || e.dateTime.isBefore(prev.dateTime)) {
+      nextPerSeries[e.templateId!] = e;
+    }
+  }
 
-  return ref.read(eventRepositoryProvider).watchUpcomingEvents().map((regular) {
-    final all = [...regular, ...virtual];
-    all.sort((a, b) => a.dateTime.compareTo(b.dateTime));
-    return all.take(50).toList();
-  });
+  final all = [...regular, ...nextPerSeries.values];
+  all.sort((a, b) => a.dateTime.compareTo(b.dateTime));
+  return all.take(50).toList();
 });
 
+/// Pets that have at least one overdue event (rings / badges on pet cards).
+final overduePetIdsProvider = Provider<Set<String>>((ref) => ref
+    .watch(overdueEventsProvider)
+    .map((e) => e.petId)
+    .whereType<String>()
+    .toSet());
 
-/// Generuje wirtualne wystąpienia z szablonów dla podanego przedziału czasu.
-/// Funkcja czysto transformacyjna — zero callów do bazy.
+
+/// Generates virtual occurrences from templates for the given time range.
+/// A purely transformational function – zero calls to the database.
 List<PetEvent> generateVirtualEvents({
   required List<PetEvent> templates,
   required DateTime from,
@@ -98,11 +140,14 @@ List<PetEvent> generateVirtualEvents({
       exceptions: tmpl.recurrenceExceptions,
     );
     for (final dt in dates) {
-      final key = RecurrenceConfig.isoDateKey(dt);
-      final isDone = tmpl.recurrenceCompletions.contains(key);
+      final isDone =
+          tmpl.recurrence!.keyListContains(tmpl.recurrenceCompletions, dt);
       virtual.add(tmpl.copyWith(
         dateTime: dt,
         isDone: isDone,
+        doneAt: isDone
+            ? tmpl.recurrence!.doneAtFor(tmpl.recurrenceDoneAt, dt)
+            : null,
         templateId: tmpl.id,
         isTemplate: false,
       ));
@@ -130,53 +175,60 @@ class EventRepository implements IEventRepository {
     return uid;
   }
 
+  /// Shared, top-level events collection.
   CollectionReference<Map<String, dynamic>> get _collection =>
-      _firestore
-          .collection(AppConstants.usersCollection)
-          .doc(_userId)
-          .collection(AppConstants.eventsCollection);
+      _firestore.collection(AppConstants.eventsCollection);
 
-  /// Zwraca tylko szablony serii — subskrybowany przez [eventTemplatesProvider].
+  CollectionReference<Map<String, dynamic>> get _petsCollection =>
+      _firestore.collection(AppConstants.petsCollection);
+
+  /// Computes viewerIds for a new/updated event:
+  /// for a pet event = the pet's ownerIds (all co-owners),
+  /// for a personal one (no petId) = just the creator. The creator is always included.
+  Future<List<String>> _viewerIdsFor(String? petId) async {
+    if (petId == null) return [_userId];
+    final doc = await _petsCollection.doc(petId).get();
+    final ownerIds =
+        (doc.data()?['ownerIds'] as List<dynamic>?)?.cast<String>() ?? const [];
+    if (ownerIds.isEmpty) return [_userId];
+    return ownerIds.contains(_userId) ? ownerIds : [...ownerIds, _userId];
+  }
+
+  /// Window of recent visible events – feeds the home screen and suggestions.
+  /// Limited to the last [window] (90 days by default) plus the future, so as
+  /// not to load the entire history. Requires a composite index (viewerIds + dateTime).
+  @override
+  Stream<List<PetEvent>> watchRecentVisible(
+      {Duration window = const Duration(days: 90)}) {
+    final from = DateTime.now().subtract(window);
+    return _collection
+        .where('viewerIds', arrayContains: _userId)
+        .where('dateTime', isGreaterThanOrEqualTo: Timestamp.fromDate(from))
+        .snapshots()
+        .map((snap) => snap.docs.map(PetEvent.fromFirestore).toList());
+  }
+
+  /// Series templates visible to the user – a separate, full query
+  /// (independent of the time window), because they generate virtual occurrences
+  /// for any month. Requires a composite index (viewerIds + isTemplate).
+  @override
   Stream<List<PetEvent>> watchTemplates() => _collection
+      .where('viewerIds', arrayContains: _userId)
       .where('isTemplate', isEqualTo: true)
       .snapshots()
       .map((snap) => snap.docs.map(PetEvent.fromFirestore).toList());
 
-  Stream<List<PetEvent>> watchEventsForPet(String petId) => _collection
-      .where('petId', isEqualTo: petId)
-      .snapshots()
-      .map((snap) {
-        final list = snap.docs.map(PetEvent.fromFirestore).toList();
-        list.sort((a, b) => a.dateTime.compareTo(b.dateTime));
-        return list;
-      });
-
-  /// Nadchodzące zwykłe wydarzenia w oknie 14 dni (bez szablonów, bez ukończonych).
-  /// Łączenie z wirtualnymi odbywa się w [upcomingEventsProvider] przez ref.watch.
-  Stream<List<PetEvent>> watchUpcomingEvents() {
-    final now = DateTime.now();
-    final horizon = now.add(const Duration(days: 14));
-    return _collection
-        .where('dateTime', isGreaterThanOrEqualTo: Timestamp.fromDate(now))
-        .where('dateTime', isLessThanOrEqualTo: Timestamp.fromDate(horizon))
-        .orderBy('dateTime')
-        .limit(50)
-        .snapshots()
-        .map((snap) => snap.docs
-            .map(PetEvent.fromFirestore)
-            .where((e) => !e.isTemplate && !e.isDone)
-            .toList());
-  }
-
-  /// Zwykłe wydarzenia miesiąca (bez szablonów).
-  /// Łączenie z wirtualnymi odbywa się w [_eventsForMonthProvider] przez ref.watch.
+  /// Regular (non-template) events for a given month – an on-demand query
+  /// for the calendar (any month, including historical). Requires a composite
+  /// index (viewerIds + dateTime).
+  @override
   Stream<List<PetEvent>> watchEventsForMonth(int year, int month) {
     final start = DateTime(year, month);
     final end = DateTime(year, month + 1);
     return _collection
-        .where('dateTime',
-            isGreaterThanOrEqualTo: Timestamp.fromDate(start),
-            isLessThan: Timestamp.fromDate(end))
+        .where('viewerIds', arrayContains: _userId)
+        .where('dateTime', isGreaterThanOrEqualTo: Timestamp.fromDate(start))
+        .where('dateTime', isLessThan: Timestamp.fromDate(end))
         .snapshots()
         .map((snap) => snap.docs
             .map(PetEvent.fromFirestore)
@@ -184,50 +236,23 @@ class EventRepository implements IEventRepository {
             .toList());
   }
 
-  /// Zwykłe wydarzenia dnia (bez szablonów).
-  /// Łączenie z wirtualnymi odbywa się w [_eventsForDayProvider] przez ref.watch.
-  Stream<List<PetEvent>> watchEventsForDay(DateTime day) {
-    final start = DateTime(day.year, day.month, day.day);
-    final end = start.add(const Duration(days: 1));
-    return _collection
-        .where('dateTime',
-            isGreaterThanOrEqualTo: Timestamp.fromDate(start),
-            isLessThan: Timestamp.fromDate(end))
-        .snapshots()
-        .map((snap) {
-          final list = snap.docs
-              .map(PetEvent.fromFirestore)
-              .where((e) => !e.isTemplate)
-              .toList();
-          list.sort((a, b) => a.dateTime.compareTo(b.dateTime));
-          return list;
-        });
-  }
-
-  /// Ostatnie [limit] wydarzeń — do podpowiedzi preparatów w formularzu.
-  Stream<List<PetEvent>> watchRecentEvents({int limit = 200}) => _collection
-      .orderBy('dateTime', descending: true)
-      .limit(limit)
+  /// All events (regular + templates) of a single pet – the full history
+  /// for the detail screen. Query by petId (authorized by the rule on the pet's
+  /// ownerIds), naturally limited to one pet.
+  @override
+  Stream<List<PetEvent>> watchEventsForPet(String petId) => _collection
+      .where('petId', isEqualTo: petId)
       .snapshots()
-      .map((snap) => snap.docs
-          .map(PetEvent.fromFirestore)
-          .where((e) => !e.isTemplate)
-          .toList());
+      .map((snap) => snap.docs.map(PetEvent.fromFirestore).toList());
 
-  /// Jeden dokument po ID — potrzebny m.in. do edycji przeszłych wydarzeń.
+  /// A single document by ID – needed e.g. for editing past events.
+  @override
   Stream<PetEvent?> watchEvent(String id) => _collection
       .doc(id)
       .snapshots()
       .map((doc) => doc.exists ? PetEvent.fromFirestore(doc) : null);
 
-  /// Wszystkie wydarzenia użytkownika — używane do podpowiedzi preparatów.
-  Stream<List<PetEvent>> watchAllUserEvents() => _collection
-      .snapshots()
-      .map((snap) => snap.docs
-          .map(PetEvent.fromFirestore)
-          .where((e) => !e.isTemplate)
-          .toList());
-
+  @override
   Future<PetEvent> addEvent({
     String? petId,
     required String title,
@@ -238,17 +263,19 @@ class EventRepository implements IEventRepository {
     RecurrenceConfig? recurrence,
     String? product,
     String? disease,
+    // Preset document id – markAsDone links the next occurrence before creating it.
+    String? id,
   }) async {
-    final id = _uuid.v4();
+    id ??= _uuid.v4();
 
-    // Dla serii fixed: zapisz jako szablon (isTemplate=true), nie twórz kopii.
+    // For a fixed series: save as a template (isTemplate=true), don't create copies.
     final isTemplate =
         recurrence != null && recurrence.type == RecurrenceType.fixed;
 
     int? notificationId;
     if (isTemplate) {
-      // Powiadomienie dla szablonu → planuj na pierwsze nadchodzące wystąpienie
-      final firstOccurrence = recurrence!.nextOccurrenceFrom(
+      // Notification for the template → schedule for the first upcoming occurrence
+      final firstOccurrence = recurrence.nextOccurrenceFrom(
         templateDateTime: dateTime,
         from: dateTime.isAfter(DateTime.now()) ? dateTime : DateTime.now(),
       );
@@ -283,24 +310,72 @@ class EventRepository implements IEventRepository {
       product: product,
       disease: disease,
       isTemplate: isTemplate,
+      viewerIds: await _viewerIdsFor(petId),
     );
 
     await _collection.doc(id).set(event.toFirestore());
     return event;
   }
 
-  Future<void> updateEvent(PetEvent event) async {
-    // Przelicz isTemplate na podstawie nowej konfiguracji powtarzania
+  @override
+  Future<void> updateEvent(PetEvent event, {PetEvent? original}) async {
+    // Recompute isTemplate based on the new recurrence configuration
     final rec = event.recurrence;
     final shouldBeTemplate = rec != null && rec.type == RecurrenceType.fixed;
     var updated = event.copyWith(isTemplate: shouldBeTemplate);
+    final leavesSeries = event.isTemplate && !shouldBeTemplate;
+    final becomesSeries = !event.isTemplate && shouldBeTemplate;
 
-    // Zmiana fixed → inne: wyczyść dane serii (wyjątki, ukończenia)
-    if (event.isTemplate && !shouldBeTemplate) {
+    // The stored document, not the form's copy: a co-owner may have ticked
+    // doses (or the event itself) since the form loaded it.
+    final stored = leavesSeries || becomesSeries ||
+            (shouldBeTemplate && event.isTemplate)
+        ? await _storedEvent(event.id)
+        : null;
+
+    // Series bookkeeping written alongside the form fields.
+    final seriesChanges = <String, dynamic>{};
+    var history = const <PetEvent>[];
+
+    if (leavesSeries) {
+      // fixed → afterDone / one-off: the done doses would vanish with the
+      // series, so they stay as done one-off events (history). The event
+      // itself moves past the last done dose unless the user picked a date.
+      if (stored != null) {
+        history = await _doneOccurrencesOf(stored, updated);
+        if (updated.dateTime == stored.dateTime) {
+          final pending = _firstPendingOccurrence(stored);
+          if (pending != null) updated = updated.copyWith(dateTime: pending);
+        }
+      }
       updated = updated.copyWith(
         recurrenceExceptions: [],
         recurrenceCompletions: [],
+        recurrenceDoneAt: {},
       );
+      seriesChanges.addAll({
+        'recurrenceExceptions': const <String>[],
+        'recurrenceCompletions': const <String>[],
+        'recurrenceDoneAt': const <String, dynamic>{},
+      });
+    } else if (becomesSeries && stored != null && stored.isDone) {
+      // A done one-off / afterDone event turned into a fixed series: its
+      // date is the first occurrence and must stay done, not overdue.
+      final key = rec.occurrenceKey(stored.dateTime);
+      seriesChanges.addAll({
+        'recurrenceCompletions': FieldValue.arrayUnion([key]),
+        '$_doneAtField.$key':
+            Timestamp.fromDate(stored.doneAt ?? stored.dateTime),
+        'isDone': false,
+        'doneAt': null,
+      });
+    } else if (shouldBeTemplate &&
+        stored?.recurrence?.unit == RecurrenceUnit.hours &&
+        rec.unit != RecurrenceUnit.hours) {
+      // Hourly → day-based series: hourly keys ("2025-04-10T08:00") don't
+      // match date keys, so ticked and deleted doses would be lost. Carry
+      // over those that are still occurrences of the new series.
+      seriesChanges.addAll(_rekeyedSeries(stored!, updated));
     }
 
     if (updated.notificationId != null) {
@@ -308,7 +383,7 @@ class EventRepository implements IEventRepository {
     }
 
     int? notificationId;
-    if (shouldBeTemplate && rec != null) {
+    if (shouldBeTemplate) {
       final nextDate = rec.nextOccurrenceFrom(
         templateDateTime: updated.dateTime,
         from: DateTime.now(),
@@ -331,85 +406,369 @@ class EventRepository implements IEventRepository {
       );
     }
 
-    await _collection
-        .doc(event.id)
-        .update(updated.copyWith(notificationId: notificationId).toFirestore());
+    // Refresh viewerIds from the pet's current owners (in case the set of
+    // co-owners or the pet assignment changed).
+    final data = updated
+        .copyWith(
+          notificationId: notificationId,
+          viewerIds: await _viewerIdsFor(updated.petId),
+        )
+        .toFirestore();
+
+    // Only the fields the form edits – writing the whole document undid
+    // whatever a co-owner did while the form was open (ticked doses, deleted
+    // occurrences, done state). With [original], unchanged fields are skipped
+    // too, so e.g. a "delete from here" end date survives an unrelated edit.
+    final before = original?.toFirestore();
+    final changes = <String, dynamic>{
+      for (final key in _formFields)
+        if (before == null || !_sameValue(before[key], data[key]))
+          key: data[key],
+      'isTemplate': data['isTemplate'],
+      'notificationId': data['notificationId'],
+      'viewerIds': data['viewerIds'],
+      ...seriesChanges,
+    };
+
+    // History and the edit land together (≤450 writes per batch; a long
+    // daily series can have hundreds of done doses).
+    var batch = _firestore.batch();
+    var count = 0;
+    for (final h in history) {
+      batch.set(_collection.doc(h.id), h.toFirestore());
+      if (++count == 450) {
+        await batch.commit();
+        batch = _firestore.batch();
+        count = 0;
+      }
+    }
+    batch.update(_collection.doc(event.id), changes);
+    await batch.commit();
   }
 
-  /// Oznacza wydarzenie jako wykonane.
-  /// Dla wirtualnych wystąpień (z szablonu) — dodaje datę do recurrenceCompletions
-  /// i przekłada powiadomienie na następne wystąpienie.
-  /// Dla zwykłych wydarzeń afterDone — tworzy kolejne wystąpienie.
-  Future<void> markAsDone(PetEvent event) async {
+  /// Field on a template: occurrence key → when that occurrence was done.
+  static const _doneAtField = 'recurrenceDoneAt';
+
+  Future<PetEvent?> _storedEvent(String id) async {
+    final doc = await _collection.doc(id).get();
+    return doc.exists ? PetEvent.fromFirestore(doc) : null;
+  }
+
+  /// Done doses of a fixed series as done one-off events, with the edited
+  /// event's details ([updated]) – kept when the series stops being fixed.
+  Future<List<PetEvent>> _doneOccurrencesOf(
+      PetEvent template, PetEvent updated) async {
+    final rec = template.recurrence;
+    if (rec == null || template.recurrenceCompletions.isEmpty) return const [];
+    final viewerIds = await _viewerIdsFor(updated.petId);
+    final result = <PetEvent>[];
+    for (final key in template.recurrenceCompletions) {
+      final dt = RecurrenceConfig.dateTimeFromKey(key, template.dateTime);
+      if (dt == null) continue;
+      result.add(PetEvent(
+        id: _uuid.v4(),
+        // The editor creates these documents (rules: author = caller).
+        userId: _userId,
+        petId: updated.petId,
+        title: updated.title,
+        type: updated.type,
+        dateTime: dt,
+        notes: updated.notes,
+        product: updated.product,
+        disease: updated.disease,
+        isDone: true,
+        doneAt: template.recurrenceDoneAt[key] ?? dt,
+        viewerIds: viewerIds,
+      ));
+    }
+    return result;
+  }
+
+  /// First occurrence of [template]'s series after its last done dose that
+  /// isn't deleted, or null (nothing done yet, or the series has ended).
+  DateTime? _firstPendingOccurrence(PetEvent template) {
+    final rec = template.recurrence;
+    if (rec == null) return null;
+    DateTime? lastDone;
+    for (final key in template.recurrenceCompletions) {
+      final dt = RecurrenceConfig.dateTimeFromKey(key, template.dateTime);
+      if (dt != null && (lastDone == null || dt.isAfter(lastDone))) {
+        lastDone = dt;
+      }
+    }
+    if (lastDone == null) return null;
+    return rec.nextOccurrenceFrom(
+      templateDateTime: template.dateTime,
+      from: lastDone.add(const Duration(minutes: 1)),
+      exceptions: template.recurrenceExceptions,
+    );
+  }
+
+  /// Completions, exceptions and done times of an hourly series re-keyed
+  /// for the edited day-based series ([updated]) – only those that are
+  /// occurrences of the new series. Added, never replaced: concurrent ticks
+  /// by a co-owner survive.
+  Map<String, dynamic> _rekeyedSeries(PetEvent stored, PetEvent updated) {
+    final rec = updated.recurrence!;
+    String? rekey(String key) {
+      final dt = RecurrenceConfig.dateTimeFromKey(key, stored.dateTime);
+      if (dt == null) return null;
+      final isOccurrence = rec
+          .generateOccurrencesForRange(
+              templateDateTime: updated.dateTime, from: dt, to: dt)
+          .isNotEmpty;
+      return isOccurrence ? rec.occurrenceKey(dt) : null;
+    }
+
+    final completions = <String>{};
+    final changes = <String, dynamic>{};
+    for (final key in stored.recurrenceCompletions) {
+      final newKey = rekey(key);
+      if (newKey == null) continue;
+      completions.add(newKey);
+      final at = stored.recurrenceDoneAt[key];
+      if (at != null) changes['$_doneAtField.$newKey'] = Timestamp.fromDate(at);
+    }
+    final exceptions =
+        stored.recurrenceExceptions.map(rekey).whereType<String>().toSet();
+    if (completions.isNotEmpty) {
+      changes['recurrenceCompletions'] =
+          FieldValue.arrayUnion(completions.toList());
+    }
+    if (exceptions.isNotEmpty) {
+      changes['recurrenceExceptions'] =
+          FieldValue.arrayUnion(exceptions.toList());
+    }
+    return changes;
+  }
+
+  /// Event fields edited in the event form.
+  static const _formFields = [
+    'petId', 'title', 'type', 'dateTime', 'notes', 'reminderMinutes',
+    'recurrence', 'product', 'disease',
+  ];
+
+  /// Deep equality of Firestore values (maps and lists compared by content).
+  static bool _sameValue(Object? a, Object? b) {
+    if (a is Map && b is Map) {
+      return a.length == b.length &&
+          a.keys.every((k) => b.containsKey(k) && _sameValue(a[k], b[k]));
+    }
+    if (a is List && b is List) {
+      if (a.length != b.length) return false;
+      for (var i = 0; i < a.length; i++) {
+        if (!_sameValue(a[i], b[i])) return false;
+      }
+      return true;
+    }
+    return a == b;
+  }
+
+  /// Marks an event as done.
+  /// For virtual occurrences (from a template) – adds the date to recurrenceCompletions
+  /// (ReminderSync then moves the reminder to the next occurrence – cancelling
+  /// here after the write used to delete the reminder the sync had just set.)
+  /// For regular afterDone events – creates the next occurrence.
+  /// [doneAt] – when it was actually done (default: now). An afterDone
+  /// series counts the next occurrence from it.
+  @override
+  Future<void> markAsDone(PetEvent event, {DateTime? doneAt}) async {
+    final at = doneAt ?? DateTime.now();
     if (event.isVirtual) {
-      final key = RecurrenceConfig.isoDateKey(event.dateTime);
+      final key = _occurrenceKey(event);
       await _collection.doc(event.templateId!).update({
         'recurrenceCompletions': FieldValue.arrayUnion([key]),
+        '$_doneAtField.$key': Timestamp.fromDate(at),
       });
-      await _rescheduleTemplateNotification(
-          event.templateId!, event.dateTime, event.recurrenceExceptions);
       return;
     }
 
-    await _collection.doc(event.id).update({
-      'isDone': true,
-      'doneAt': Timestamp.fromDate(DateTime.now()),
-    });
-
+    // The transaction ensures idempotency: tapping "done" multiple times (e.g.
+    // nervously) won't create several copies of the next afterDone occurrence.
+    // The in-memory `event` object is stale on every tap (isDone=false),
+    // so a plain `if (event.isDone)` guard wouldn't help – we read the state from the database.
     final rec = event.recurrence;
-    if (rec == null) return;
+    // afterDone series: the next occurrence is planned from now. The series
+    // has an end date – don't create occurrences past it.
+    final nextDateTime = rec != null && rec.type == RecurrenceType.afterDone
+        ? rec.nextDate(at)
+        : null;
+    final wantsNext = nextDateTime != null && !rec!.isAfterEnd(nextDateTime);
 
-    if (rec.type == RecurrenceType.afterDone) {
-      final nextDateTime = rec.nextDate(DateTime.now());
-      await addEvent(
-        petId: event.petId,
-        title: event.title,
-        type: event.type,
-        dateTime: nextDateTime,
-        notes: event.notes,
-        reminderMinutes: event.reminderMinutes,
-        recurrence: rec,
-        product: event.product,
-        disease: event.disease,
-      );
-    }
+    final docRef = _collection.doc(event.id);
+    // The next occurrence is linked through `nextOccurrenceId`, so that
+    // un-ticking can remove it and ticking again doesn't add a second one.
+    final nextId = await _firestore.runTransaction<String?>((tx) async {
+      final snap = await tx.get(docRef);
+      if (!snap.exists) return null;
+      final data = snap.data()!;
+      if ((data['isDone'] as bool?) ?? false) return null;
+      var nextId = wantsNext ? _uuid.v4() : null;
+      final previousNext = data[_nextOccurrenceField] as String?;
+      if (wantsNext && previousNext != null) {
+        // Still there (un-ticking couldn't remove it, e.g. it was done) –
+        // keep it instead of creating a duplicate.
+        if ((await tx.get(_collection.doc(previousNext))).exists) nextId = null;
+      }
+      tx.update(docRef, {
+        'isDone': true,
+        'doneAt': Timestamp.fromDate(at),
+        if (nextId != null) _nextOccurrenceField: nextId,
+      });
+      return nextId;
+    });
+    if (nextId == null) return;
+
+    await addEvent(
+      id: nextId,
+      petId: event.petId,
+      title: event.title,
+      type: event.type,
+      dateTime: nextDateTime!,
+      notes: event.notes,
+      reminderMinutes: event.reminderMinutes,
+      recurrence: rec,
+      product: event.product,
+      disease: event.disease,
+    );
   }
 
+  /// Field on a done afterDone event: id of the occurrence its completion created.
+  static const _nextOccurrenceField = 'nextOccurrenceId';
+
+  /// Whether the next occurrence a completion created is still just that –
+  /// pending, afterDone, not turned into a series or a one-off in the form.
+  /// Only such an occurrence may be removed or moved on behalf of its
+  /// predecessor; an edited one belongs to the user.
+  static bool _isUntouchedNext(Map<String, dynamic>? next) {
+    if (next == null) return false;
+    final rec = next['recurrence'] as Map<String, dynamic>?;
+    return !((next['isDone'] as bool?) ?? false) &&
+        !((next['isTemplate'] as bool?) ?? false) &&
+        rec?['type'] == RecurrenceType.afterDone.name;
+  }
+
+  /// Changes when a done event was actually done (e.g. ticked in the
+  /// evening for a dose given at noon). For an afterDone event the pending
+  /// next occurrence it created moves with it.
+  @override
+  Future<void> setDoneAt(PetEvent event, DateTime doneAt) async {
+    if (event.isVirtual) {
+      await _collection.doc(event.templateId!).update({
+        '$_doneAtField.${_occurrenceKey(event)}': Timestamp.fromDate(doneAt),
+      });
+      return;
+    }
+    final docRef = _collection.doc(event.id);
+    final data = (await docRef.get()).data();
+    if (data == null) return;
+    final batch = _firestore.batch()
+      ..update(docRef, {'doneAt': Timestamp.fromDate(doneAt)});
+    final rec = data['recurrence'] != null
+        ? RecurrenceConfig.fromMap(data['recurrence'] as Map<String, dynamic>)
+        : null;
+    final nextId = data[_nextOccurrenceField] as String?;
+    if (rec?.type == RecurrenceType.afterDone && nextId != null) {
+      final next = await _collection.doc(nextId).get();
+      final nextDate = rec!.nextDate(doneAt);
+      if (_isUntouchedNext(next.data()) && !rec.isAfterEnd(nextDate)) {
+        batch.update(next.reference, {'dateTime': Timestamp.fromDate(nextDate)});
+      }
+    }
+    await batch.commit();
+  }
+
+  @override
   Future<void> markAsUndone(PetEvent event) async {
     if (event.isVirtual) {
-      final key = RecurrenceConfig.isoDateKey(event.dateTime);
       await _collection.doc(event.templateId!).update({
-        'recurrenceCompletions': FieldValue.arrayRemove([key]),
+        'recurrenceCompletions': FieldValue.arrayRemove(_allKeys(event)),
+        for (final key in _allKeys(event))
+          '$_doneAtField.$key': FieldValue.delete(),
       });
       return;
     }
-    await _collection.doc(event.id).update({'isDone': false, 'doneAt': null});
+    final docRef = _collection.doc(event.id);
+    // Read without a transaction (works offline from the cache): un-ticking
+    // must not need the server, unlike ticking.
+    final snap = await docRef.get();
+    final nextId = snap.data()?[_nextOccurrenceField] as String?;
+    final batch = _firestore.batch();
+    var keepLink = false;
+    if (nextId != null) {
+      // Remove the occurrence the completion created – otherwise ticking
+      // again adds a second "next" one. Keep it if it is done itself (real
+      // history) or was edited into something else (e.g. a fixed series);
+      // markAsDone then reuses it instead of adding another.
+      final next = await _collection.doc(nextId).get();
+      if (_isUntouchedNext(next.data())) {
+        batch.delete(next.reference);
+      } else if (next.exists) {
+        keepLink = true;
+      }
+    }
+    batch.update(docRef, {
+      'isDone': false,
+      'doneAt': null,
+      if (!keepLink) _nextOccurrenceField: FieldValue.delete(),
+    });
+    await batch.commit();
   }
 
-  /// Usuwa pojedyncze wystąpienie serii (dodaje wyjątek do szablonu).
+  /// Key of a virtual occurrence in its template's completions/exceptions.
+  static String _occurrenceKey(PetEvent virtualEvent) {
+    final rec = virtualEvent.recurrence;
+    return rec != null
+        ? rec.occurrenceKey(virtualEvent.dateTime)
+        : RecurrenceConfig.isoDateKey(virtualEvent.dateTime);
+  }
+
+  /// The occurrence key plus the legacy date-only key (hourly series written
+  /// by older versions) – so removals also clear old-format entries.
+  static List<String> _allKeys(PetEvent virtualEvent) => {
+        _occurrenceKey(virtualEvent),
+        RecurrenceConfig.isoDateKey(virtualEvent.dateTime),
+      }.toList();
+
+  /// Removes a single series occurrence (adds an exception to the template).
+  @override
   Future<void> deleteOccurrence(PetEvent virtualEvent) async {
     assert(virtualEvent.isVirtual);
-    final key = RecurrenceConfig.isoDateKey(virtualEvent.dateTime);
     await _collection.doc(virtualEvent.templateId!).update({
-      'recurrenceExceptions': FieldValue.arrayUnion([key]),
-      'recurrenceCompletions': FieldValue.arrayRemove([key]),
+      'recurrenceExceptions':
+          FieldValue.arrayUnion([_occurrenceKey(virtualEvent)]),
+      // Exact key only – removing the legacy whole-day key here would un-tick
+      // the other doses of that day (hourly series ticked by older versions).
+      'recurrenceCompletions':
+          FieldValue.arrayRemove([_occurrenceKey(virtualEvent)]),
+      '$_doneAtField.${_occurrenceKey(virtualEvent)}': FieldValue.delete(),
     });
   }
 
-  /// Usuwa całą serię (usuwa szablon).
+  /// Removes the entire series (deletes the template).
+  @override
   Future<void> deleteSeries(String templateId) async {
     await _collection.doc(templateId).delete();
   }
 
-  /// Usuwa serię od danej daty — ustawia endDate na szablonie (dzień przed).
+  /// Removes the series from a given occurrence on – sets endDate on the
+  /// template to the moment just before it (an exact cut-off, see
+  /// [RecurrenceConfig.endDate]). It used to be "minus one day", which for an
+  /// hourly series also removed the previous day's later doses.
+  @override
   Future<void> deleteSeriesFromDate(
       String templateId, DateTime fromDate) async {
-    final newEnd = fromDate.subtract(const Duration(days: 1));
+    var newEnd = fromDate.subtract(const Duration(seconds: 1));
+    // A midnight value would mean "the whole day" – nudge it off midnight.
+    if (newEnd.hour == 0 && newEnd.minute == 0 && newEnd.second == 0) {
+      newEnd = newEnd.subtract(const Duration(seconds: 1));
+    }
     await _collection.doc(templateId).update({
       'recurrence.endDate': Timestamp.fromDate(newEnd),
     });
   }
 
+  @override
   Future<void> deleteEvent(PetEvent event) async {
     if (event.isVirtual) {
       await deleteOccurrence(event);
@@ -422,40 +781,6 @@ class EventRepository implements IEventRepository {
     await _collection.doc(event.id).delete();
   }
 
-  /// Przesuwa powiadomienie szablonu na następne wystąpienie po [completedDate].
-  Future<void> _rescheduleTemplateNotification(
-      String templateId, DateTime completedDate, List<String> exceptions) async {
-    final doc = await _collection.doc(templateId).get();
-    if (!doc.exists) return;
-    final tmpl = PetEvent.fromFirestore(doc);
-    if (tmpl.reminderMinutes == null || tmpl.recurrence == null) return;
-
-    if (tmpl.notificationId != null) {
-      await notificationService.cancelNotification(tmpl.notificationId!);
-    }
-
-    final allExceptions = [
-      ...exceptions,
-      ...tmpl.recurrenceCompletions,
-    ];
-    final nextDate = tmpl.recurrence!.nextOccurrenceFrom(
-      templateDateTime: tmpl.dateTime,
-      from: completedDate.add(const Duration(microseconds: 1)),
-      exceptions: allExceptions,
-    );
-
-    final newId = nextDate != null
-        ? await _scheduleReminder(
-            id: templateId,
-            title: tmpl.title,
-            dateTime: nextDate,
-            reminderMinutes: tmpl.reminderMinutes,
-          )
-        : null;
-
-    await _collection.doc(templateId).update({'notificationId': newId});
-  }
-
   Future<int?> _scheduleReminder({
     required String id,
     required String title,
@@ -463,17 +788,17 @@ class EventRepository implements IEventRepository {
     required int? reminderMinutes,
   }) async {
     if (reminderMinutes == null) return null;
-    // hashCode całego UUID — deterministyczny, używa wszystkich 128 bitów.
-    // & 0x7FFFFFFF zapewnia dodatni int wymagany przez Android.
+    // hashCode of the whole UUID – deterministic, uses all 128 bits.
+    // & 0x7FFFFFFF ensures a positive int as required by Android.
     final notificationId = id.hashCode & 0x7FFFFFFF;
     final reminderAt = dateTime.subtract(Duration(minutes: reminderMinutes));
     if (reminderAt.isAfter(DateTime.now())) {
-      await notificationService.scheduleEventReminder(
-        id: notificationId,
-        title: title,
-        body: title,
-        scheduledAt: reminderAt,
-      );
+      // The reminder itself is scheduled by ReminderSync from the Firestore
+      // snapshot of this write (on every device of every co-owner). Here we
+      // only ask for permission, in context, when the user sets a reminder.
+      // Scheduling here too used to overwrite the synced reminder with a
+      // payload-less copy (tap did nothing) that the sync then skipped.
+      await notificationService.ensurePermission();
     }
     return notificationId;
   }

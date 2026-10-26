@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/foundation.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:uuid/uuid.dart';
 
@@ -17,40 +18,60 @@ part 'pet_repository.g.dart';
 // ignore: deprecated_member_use_from_same_package
 PetRepository petRepository(PetRepositoryRef ref) => PetRepository();
 
-/// Globalny stream zwierząt.
-/// Nasłuchuje zmian auth — resetuje się przy każdej zmianie użytkownika.
+/// Global pets stream.
+/// Listens for auth changes – resets on every user change.
 final petsStreamProvider = StreamProvider<List<Pet>>((ref) {
-  // Reaguj na zmiany stanu auth — provider się przebuduje gdy user się zaloguje
+  // React to auth state changes – the provider rebuilds when the user logs in
   final authState = ref.watch(authUserProvider);
   final user = authState.valueOrNull;
   if (user == null) return const Stream.empty();
   return ref.read(petRepositoryProvider).watchPets();
 });
 
-/// Stream nieprzeczytanych powiadomień bieżącego użytkownika.
-final pendingNotificationsProvider =
-    StreamProvider<List<Map<String, dynamic>>>((ref) {
-  final uid = FirebaseAuth.instance.currentUser?.uid;
-  if (uid == null) return const Stream.empty();
-  return FirebaseFirestore.instance
-      .collection(AppConstants.usersCollection)
-      .doc(uid)
-      .collection(AppConstants.notificationsCollection)
-      .where('read', isEqualTo: false)
-      .orderBy('createdAt', descending: true)
-      .snapshots()
-      .map((snap) => snap.docs
-          .map((d) => <String, dynamic>{...d.data(), '_docId': d.id})
-          .toList());
+/// Pending co-care invitations for the current user.
+/// Reacts to auth changes – resets on user change.
+final pendingInvitesProvider = StreamProvider<List<Pet>>((ref) {
+  final user = ref.watch(authUserProvider).valueOrNull;
+  if (user == null) return const Stream.empty();
+  return ref.read(petRepositoryProvider).watchPendingInvites();
 });
 
+/// Sends a co-care invitation (server side). Injectable for tests.
+typedef PetInviteSender = Future<void> Function(String petId, String email);
+
+/// Default [PetInviteSender]: the `invitePetCoOwner` callable Cloud Function.
+/// The e-mail → user lookup has to run on the server – security rules (rightly)
+/// don't let a regular user query other users' profiles, so a client-side
+/// lookup failed with PERMISSION_DENIED for everyone except admins.
+Future<void> _callInviteFunction(String petId, String email) async {
+  final call = FirebaseFunctions.instanceFor(region: AppConstants.functionsRegion)
+      .httpsCallable('invitePetCoOwner');
+  try {
+    await call.call<void>({'petId': petId, 'email': email});
+  } on FirebaseFunctionsException catch (e) {
+    // The function requires a verified e-mail in the ID token; a token issued
+    // before verification still says unverified – refresh it and retry once.
+    final user = FirebaseAuth.instance.currentUser;
+    if (e.code != 'failed-precondition' || user == null) rethrow;
+    await user.reload();
+    if (!(FirebaseAuth.instance.currentUser?.emailVerified ?? false)) rethrow;
+    await FirebaseAuth.instance.currentUser!.getIdToken(true);
+    await call.call<void>({'petId': petId, 'email': email});
+  }
+}
+
 class PetRepository implements IPetRepository {
-  PetRepository({FirebaseFirestore? firestore, FirebaseAuth? auth})
-      : _firestore = firestore ?? FirebaseFirestore.instance,
-        _auth = auth ?? FirebaseAuth.instance;
+  PetRepository({
+    FirebaseFirestore? firestore,
+    FirebaseAuth? auth,
+    PetInviteSender? inviteSender,
+  })  : _firestore = firestore ?? FirebaseFirestore.instance,
+        _auth = auth ?? FirebaseAuth.instance,
+        _sendInvite = inviteSender ?? _callInviteFunction;
 
   final FirebaseFirestore _firestore;
   final FirebaseAuth _auth;
+  final PetInviteSender _sendInvite;
   final _uuid = const Uuid();
 
   String get _userId {
@@ -59,22 +80,18 @@ class PetRepository implements IPetRepository {
     return uid;
   }
 
-  /// Top-level kolekcja zwierząt (dostępna dla współwłaścicieli).
+  /// Top-level pets collection (accessible to co-owners).
   CollectionReference<Map<String, dynamic>> get _collection =>
       _firestore.collection(AppConstants.petsCollection);
 
-  CollectionReference<Map<String, dynamic>> get _userEvents =>
-      _firestore
-          .collection(AppConstants.usersCollection)
-          .doc(_userId)
-          .collection(AppConstants.eventsCollection);
+  /// Shared, top-level events and weights collections.
+  CollectionReference<Map<String, dynamic>> get _eventsCollection =>
+      _firestore.collection(AppConstants.eventsCollection);
 
-  CollectionReference<Map<String, dynamic>> get _userWeights =>
-      _firestore
-          .collection(AppConstants.usersCollection)
-          .doc(_userId)
-          .collection(AppConstants.weightsCollection);
+  CollectionReference<Map<String, dynamic>> get _weightsCollection =>
+      _firestore.collection(AppConstants.weightsCollection);
 
+  @override
   Stream<List<Pet>> watchPets() => _collection
       .where('ownerIds', arrayContains: _userId)
       .snapshots()
@@ -85,11 +102,13 @@ class PetRepository implements IPetRepository {
         return pets;
       });
 
+  @override
   Stream<Pet?> watchPet(String petId) => _collection
       .doc(petId)
       .snapshots()
       .map((doc) => doc.exists ? Pet.fromFirestore(doc) : null);
 
+  @override
   Future<Pet> addPet({
     required String name,
     required PetSpecies species,
@@ -101,6 +120,7 @@ class PetRepository implements IPetRepository {
     String? coatType,
     String? distinguishingMarks,
     String? chipNumber,
+    String? registryLink,
     Map<String, dynamic> extraFields = const {},
   }) async {
     final id = _uuid.v4();
@@ -118,15 +138,16 @@ class PetRepository implements IPetRepository {
       coatType: coatType,
       distinguishingMarks: distinguishingMarks,
       chipNumber: chipNumber,
+      registryLink: registryLink,
       extraFields: extraFields,
     );
     await _collection.doc(id).set(pet.toFirestore());
     return pet;
   }
 
-  /// Weryfikuje że bieżący użytkownik jest właścicielem zwierzaka.
-  /// Rzuca [StateError] jeśli nie ma dostępu — jako defense-in-depth
-  /// (pierwsza linia obrony to Firestore Security Rules).
+  /// Verifies that the current user is an owner of the pet.
+  /// Throws [StateError] if there is no access – as defense-in-depth
+  /// (the first line of defense is Firestore Security Rules).
   Future<List<String>> _assertOwner(String petId) async {
     final doc = await _collection.doc(petId).get();
     if (!doc.exists) throw StateError('Pet not found: $petId');
@@ -138,89 +159,162 @@ class PetRepository implements IPetRepository {
     return ownerIds;
   }
 
+  @override
   Future<void> updatePet(Pet pet) async {
     await _assertOwner(pet.id);
-    await _collection.doc(pet.id).update(pet.toFirestore());
+    // Membership fields are NOT written from the (possibly stale) edit form –
+    // otherwise saving the form would revert an invite accepted/declined in
+    // the meantime, or re-add a co-owner who has just left.
+    final data = pet.toFirestore()
+      ..remove('userId')
+      ..remove('ownerIds')
+      ..remove('invitedIds')
+      ..remove('inviters');
+    await _collection.doc(pet.id).update(data);
   }
 
+  /// Maximum number of operations in a single WriteBatch (hard Firestore limit=500).
+  static const int _batchLimit = 450;
+
+  /// Deletes the given documents in batches that fit within the batch limit.
+  Future<void> _deleteInChunks(
+      List<DocumentReference<Map<String, dynamic>>> refs) async {
+    for (var i = 0; i < refs.length; i += _batchLimit) {
+      final end =
+          (i + _batchLimit < refs.length) ? i + _batchLimit : refs.length;
+      final batch = _firestore.batch();
+      for (final ref in refs.sublist(i, end)) {
+        batch.delete(ref);
+      }
+      await batch.commit();
+    }
+  }
+
+  /// Deletes the pet for ALL owners together with the shared
+  /// events and weights (authorized by the pet document).
+  ///
+  /// Events and weights are deleted in batches of ≤500 (the batch limit), and the
+  /// pet document – LAST. This way even an interrupted deletion won't leave
+  /// orphaned events (an orphaned event would break the co-owners'
+  /// `watchAllVisible` stream). An additional safety net is the
+  /// `onPetDeleted` Cloud Function, which cleans up leftovers after every deletion.
+  @override
   Future<void> deletePet(String petId) async {
     await _assertOwner(petId);
 
-    final events = await _userEvents.where('petId', isEqualTo: petId).get();
-    final weights = await _userWeights.where('petId', isEqualTo: petId).get();
+    final events =
+        await _eventsCollection.where('petId', isEqualTo: petId).get();
+    final weights =
+        await _weightsCollection.where('petId', isEqualTo: petId).get();
 
-    final batch = _firestore.batch();
-    for (final doc in events.docs) {
-      batch.delete(doc.reference);
-    }
-    for (final doc in weights.docs) {
-      batch.delete(doc.reference);
-    }
-    batch.delete(_collection.doc(petId));
-    await batch.commit();
+    await _deleteInChunks([
+      ...events.docs.map((d) => d.reference),
+      ...weights.docs.map((d) => d.reference),
+    ]);
+    await _collection.doc(petId).delete();
   }
 
-  /// Usuwa bieżącego użytkownika z listy właścicieli (nie kasuje zwierzaka).
+  /// Removes the current user from the owners list (doesn't delete the pet).
+  /// First removes them from the events' viewerIds (while they still have access).
+  @override
   Future<void> leavePet(String petId) async {
     await _assertOwner(petId);
+    // Best-effort, like in acceptInvite: one event with a stale viewerIds
+    // entry made the whole batch fail and the user could not leave. The
+    // onPetOwnersChanged function re-syncs viewerIds on the server anyway.
+    try {
+      await _updatePetEventViewers(petId, add: false);
+    } catch (e) {
+      debugPrint('leavePet: viewerIds update deferred to server: $e');
+    }
     await _collection.doc(petId).update({
       'ownerIds': FieldValue.arrayRemove([_userId]),
     });
   }
 
-  /// Udostępnia zwierzaka użytkownikowi o podanym emailu.
+  /// Adds or removes the current user from the `viewerIds` of all events
+  /// of a given pet – keeps the field consistent with the set of owners, so that
+  /// a query by viewerIds returns the correct set of events.
+  Future<void> _updatePetEventViewers(String petId, {required bool add}) async {
+    final events =
+        await _eventsCollection.where('petId', isEqualTo: petId).get();
+    if (events.docs.isEmpty) return;
+    final op = add
+        ? FieldValue.arrayUnion([_userId])
+        : FieldValue.arrayRemove([_userId]);
+    // Batches of ≤500 (the batch limit) – a pet may have many events.
+    final docs = events.docs;
+    for (var i = 0; i < docs.length; i += _batchLimit) {
+      final end = (i + _batchLimit < docs.length) ? i + _batchLimit : docs.length;
+      final batch = _firestore.batch();
+      for (final doc in docs.sublist(i, end)) {
+        batch.update(doc.reference, {'viewerIds': op});
+      }
+      await batch.commit();
+    }
+  }
+
+  /// Invites the user with the given email to co-care for the pet.
   ///
-  /// Kończy się zawsze bez błędu — nie ujawnia czy email istnieje w bazie.
+  /// The invitation is *pending* – the UID goes into `invitedIds`, and the pet
+  /// appears for the invitee only after acceptance ([acceptInvite]).
+  /// The lookup and the write happen in the `invitePetCoOwner` Cloud Function,
+  /// which completes the same way whether or not the e-mail is registered (no
+  /// account enumeration). Throws only on a real failure (no access, network).
+  @override
   Future<void> sharePet(String petId, String email) async {
-    final ownerIds = await _assertOwner(petId);
+    await _assertOwner(petId);
+    await _sendInvite(petId, email.trim().toLowerCase());
+  }
 
-    final petDoc = await _collection.doc(petId).get();
-    final petData = petDoc.data()!;
-    final petName = petData['name'] as String? ?? '';
-
-    // Szukaj użytkownika po emailu — brak wyniku kończy operację bez efektu
-    // i bez informacji zwrotnej, żeby nie ujawniać czy email jest w systemie.
-    final userQuery = await _firestore
-        .collection(AppConstants.usersCollection)
-        .where('email', isEqualTo: email.trim().toLowerCase())
-        .limit(1)
-        .get();
-
-    if (userQuery.docs.isEmpty) return;
-
-    final targetUid = userQuery.docs.first.id;
-
-    // Nie dodawaj samego siebie ponownie
-    if (ownerIds.contains(targetUid)) return;
-
-    // Dodaj współwłaściciela
+  /// Accepts a pending invitation: moves the current user
+  /// from `invitedIds` to `ownerIds`. From then on the pet and its events
+  /// are visible to the user.
+  @override
+  Future<void> acceptInvite(String petId) async {
     await _collection.doc(petId).update({
-      'ownerIds': FieldValue.arrayUnion([targetUid]),
+      'ownerIds': FieldValue.arrayUnion([_userId]),
+      'invitedIds': FieldValue.arrayRemove([_userId]),
+      // drop who-invited-me with the invitation (rules allow only this key)
+      'inviters.$_userId': FieldValue.delete(),
     });
+    // After joining the owners – add yourself to the pet's events' viewerIds,
+    // so they show up in the query by viewerIds (weights are visible immediately,
+    // because the pet document authorizes them). Best-effort: the invite is
+    // already accepted at this point, and the `onPetOwnersChanged` Cloud
+    // Function re-syncs viewerIds from ownerIds on the server anyway.
+    try {
+      await _updatePetEventViewers(petId, add: true);
+    } catch (e) {
+      debugPrint('acceptInvite: viewerIds update deferred to server: $e');
+    }
+  }
 
-    // Zapisz powiadomienie do odebrania przez drugiego użytkownika
-    final fromEmail = _auth.currentUser?.email ?? '';
-    await _firestore
-        .collection(AppConstants.usersCollection)
-        .doc(targetUid)
-        .collection(AppConstants.notificationsCollection)
-        .add({
-      'type': 'petShared',
-      'petId': petId,
-      'petName': petName,
-      'fromEmail': fromEmail,
-      'read': false,
-      'createdAt': FieldValue.serverTimestamp(),
+  /// Withdraws all pending invitations of a pet (owner only – the rules let
+  /// owners shrink `invitedIds`).
+  @override
+  Future<void> cancelInvites(String petId) async {
+    await _assertOwner(petId);
+    // the inviters' e-mails go with the invitations
+    await _collection.doc(petId).update(
+        {'invitedIds': <String>[], 'inviters': FieldValue.delete()});
+  }
+
+  /// Declines a pending invitation – removes the current user from `invitedIds`.
+  @override
+  Future<void> declineInvite(String petId) async {
+    await _collection.doc(petId).update({
+      'invitedIds': FieldValue.arrayRemove([_userId]),
+      // drop who-invited-me with the invitation (rules allow only this key)
+      'inviters.$_userId': FieldValue.delete(),
     });
   }
 
-  /// Oznacza powiadomienie jako przeczytane.
-  Future<void> markNotificationRead(String docId) async {
-    await _firestore
-        .collection(AppConstants.usersCollection)
-        .doc(_userId)
-        .collection(AppConstants.notificationsCollection)
-        .doc(docId)
-        .update({'read': true});
-  }
+  /// Pets with a pending invitation for the current user.
+  @override
+  Stream<List<Pet>> watchPendingInvites() => _collection
+      .where('invitedIds', arrayContains: _userId)
+      .snapshots()
+      .map((snap) => snap.docs.map(Pet.fromFirestore).toList());
+
 }

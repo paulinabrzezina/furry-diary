@@ -1,17 +1,13 @@
-import 'dart:math' as math;
-import 'dart:ui';
-
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 import '../../../core/router/app_router.dart';
 import '../../../l10n/app_localizations.dart';
 import '../data/auth_repository.dart';
 import '../../../shared/widgets/gradient_button.dart';
+import 'auth_widgets.dart';
 
 class RegisterScreen extends ConsumerStatefulWidget {
   const RegisterScreen({super.key});
@@ -66,128 +62,24 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final theme = Theme.of(context);
 
     return Scaffold(
-      body: DecoratedBox(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Color(0xFFE8D0FF), Color(0xFFF8F0FF)],
-          ),
-        ),
-        child: Stack(
-          children: [
-            // Łapki w tle
-            Positioned(
-              top: 100,
-              left: -5,
-              child: RepaintBoundary(
-                child: ImageFiltered(
-                  imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                  child: Transform.rotate(
-                    angle: -30 * math.pi / 180,
-                    child: SvgPicture.asset(
-                      'assets/icons/paw.svg',
-                      width: 105,
-                      colorFilter: ColorFilter.mode(
-                        Colors.white.withValues(alpha: 0.35),
-                        BlendMode.srcIn,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              top: 120,
-              right: -42,
-              child: RepaintBoundary(
-                child: ImageFiltered(
-                  imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                  child: Transform.rotate(
-                    angle: 20 * math.pi / 180,
-                    child: SvgPicture.asset(
-                      'assets/icons/paw.svg',
-                      width: 95,
-                      colorFilter: ColorFilter.mode(
-                        Colors.white.withValues(alpha: 0.35),
-                        BlendMode.srcIn,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              left: -20,
-              bottom: 110,
-              child: RepaintBoundary(
-                child: ImageFiltered(
-                  imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                  child: Transform.rotate(
-                    angle: 25 * math.pi / 180,
-                    child: SvgPicture.asset(
-                      'assets/icons/paw.svg',
-                      width: 100,
-                      colorFilter: ColorFilter.mode(
-                        Colors.white.withValues(alpha: 0.85),
-                        BlendMode.srcIn,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              right: -20,
-              bottom: 40,
-              child: RepaintBoundary(
-                child: ImageFiltered(
-                  imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                  child: Transform.rotate(
-                    angle: -25 * math.pi / 180,
-                    child: SvgPicture.asset(
-                      'assets/icons/paw.svg',
-                      width: 100,
-                      colorFilter: ColorFilter.mode(
-                        Colors.white.withValues(alpha: 0.85),
-                        BlendMode.srcIn,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
+      body: AuthBackground(
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
+              child: Form(
+                key: _formKey,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Center(child: AuthLogo()),
+                    const SizedBox(height: 40),
 
-            // Treść
-            SafeArea(
-              child: Center(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-                  child: Form(
-                    key: _formKey,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
+                    AuthCard(
                       children: [
-                        // Logo
-                        Text(
-                          'FurryDiary',
-                          style: GoogleFonts.pacifico(
-                            fontSize: 52,
-                            color: const Color(0xFF571C90),
-                            shadows: const [
-                              Shadow(
-                                color: Colors.white,
-                                offset: Offset(0, 2),
-                                blurRadius: 16,
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 72),
-
                         // Email
                         TextFormField(
                           controller: _emailCtrl,
@@ -204,9 +96,9 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                             return null;
                           },
                         ),
-                        const SizedBox(height: 16),
+                        const SizedBox(height: 14),
 
-                        // Hasło
+                        // Password
                         TextFormField(
                           controller: _passwordCtrl,
                           obscureText: _obscurePassword,
@@ -228,9 +120,9 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                             return null;
                           },
                         ),
-                        const SizedBox(height: 16),
+                        const SizedBox(height: 14),
 
-                        // Potwierdź hasło
+                        // Confirm password
                         TextFormField(
                           controller: _confirmCtrl,
                           obscureText: _obscurePassword,
@@ -245,15 +137,14 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                               : null,
                         ),
 
-                        // Komunikat błędu
+                        // Error message
                         if (_errorMessage != null) ...[
-                          const SizedBox(height: 16),
-                          Text(_errorMessage!,
-                              style: TextStyle(color: theme.colorScheme.error)),
+                          const SizedBox(height: 14),
+                          AuthMessageBox(_errorMessage!),
                         ],
-                        const SizedBox(height: 24),
+                        const SizedBox(height: 20),
 
-                        // Przycisk rejestracji
+                        // Register button
                         GradientButton(
                           onPressed: _loading ? null : _submit,
                           child: _loading
@@ -265,26 +156,21 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                 )
                               : Text(l10n.authRegisterButton),
                         ),
-                        const SizedBox(height: 16),
-
-                        // Link do logowania
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Text(l10n.authHasAccount),
-                            TextButton(
-                              onPressed: () => context.go(AppRoutes.login),
-                              child: Text(l10n.authLoginLink),
-                            ),
-                          ],
-                        ),
                       ],
                     ),
-                  ),
+                    const SizedBox(height: 12),
+
+                    // Link to login
+                    AuthSwitchRow(
+                      question: l10n.authHasAccount,
+                      action: l10n.authLoginLink,
+                      onPressed: () => context.go(AppRoutes.login),
+                    ),
+                  ],
                 ),
               ),
             ),
-          ],
+          ),
         ),
       ),
     );

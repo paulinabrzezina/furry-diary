@@ -8,6 +8,7 @@ class WeightEntry extends Equatable {
     required this.weight,
     required this.date,
     this.note,
+    this.userId,
   });
 
   final String id;
@@ -15,6 +16,9 @@ class WeightEntry extends Equatable {
   final double weight; // kg
   final DateTime date;
   final String? note;
+
+  /// UID of the user who added the measurement (creator). Null for older entries.
+  final String? userId;
 
   factory WeightEntry.fromFirestore(DocumentSnapshot doc) {
     final data = doc.data() as Map<String, dynamic>;
@@ -24,6 +28,7 @@ class WeightEntry extends Equatable {
       weight: (data['weight'] as num).toDouble(),
       date: (data['date'] as Timestamp).toDate(),
       note: data['note'] as String?,
+      userId: data['userId'] as String?,
     );
   }
 
@@ -32,8 +37,28 @@ class WeightEntry extends Equatable {
         'weight': weight,
         'date': Timestamp.fromDate(date),
         'note': note,
+        'userId': userId,
       };
 
+  WeightEntry copyWith({
+    String? petId,
+    double? weight,
+    DateTime? date,
+    Object? note = _sentinel,
+    Object? userId = _sentinel,
+  }) =>
+      WeightEntry(
+        id: id,
+        petId: petId ?? this.petId,
+        weight: weight ?? this.weight,
+        date: date ?? this.date,
+        note: note == _sentinel ? this.note : note as String?,
+        userId: userId == _sentinel ? this.userId : userId as String?,
+      );
+
   @override
-  List<Object?> get props => [id, petId, weight, date, note];
+  List<Object?> get props => [id, petId, weight, date, note, userId];
 }
+
+// Sentinel to distinguish null from "don't change" in copyWith
+const _sentinel = Object();

@@ -2,53 +2,96 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../providers/auth_provider.dart';
 import '../../features/events/data/calendar_providers.dart';
 import '../../features/pets/data/pet_repository.dart';
+import '../../features/pets/domain/pet_model.dart';
 import '../../l10n/app_localizations.dart';
 import '../../shared/widgets/dialog_actions.dart';
+import '../../shared/widgets/emphasized_text.dart';
 import '../../shared/widgets/paw_svg_icon.dart';
 import '../router/app_router.dart';
-import '../services/notification_service.dart';
+import '../theme/app_theme.dart';
+
+/// Index of the active bottom-nav tab (home, pets, calendar, settings), so
+/// kept-alive tabs can react to being left – e.g. reset scroll positions.
+final shellTabIndexProvider = StateProvider<int>((ref) => 0);
 
 class MainShell extends ConsumerStatefulWidget {
-  const MainShell({super.key, required this.child});
+  const MainShell({super.key, required this.navigationShell});
 
-  final Widget child;
+  /// The tab container from `StatefulShellRoute.indexedStack` – keeps every
+  /// tab's widget tree alive between switches.
+  final StatefulNavigationShell navigationShell;
 
   @override
   ConsumerState<MainShell> createState() => _MainShellState();
 }
 
 class _MainShellState extends ConsumerState<MainShell> {
-  final Set<String> _shownDocIds = {};
-  final List<Map<String, dynamic>> _pendingInvites = [];
+  final Set<String> _shownPetIds = {};
+  final List<Pet> _pendingInvites = [];
   bool _showingDialog = false;
 
+  @override
+  void initState() {
+    super.initState();
+    // Handle invites already loaded before the shell was built –
+    // ref.listen fires only on changes, so without this they could be missed.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final current = ref.read(pendingInvitesProvider).valueOrNull ?? [];
+      if (current.isNotEmpty) _handleInvites(current);
+    });
+  }
+
+  void _handleInvites(List<Pet> invites) {
+    if (!mounted) return;
+    // No local notification here: the app is in the foreground and the dialog
+    // below is shown anyway; the push from `onPetInvite` covers the closed app.
+    // (A local one used to fire on every launch while the invite was pending,
+    // on top of the push.)
+    for (final pet in invites) {
+      if (_shownPetIds.contains(pet.id)) continue;
+      _shownPetIds.add(pet.id);
+      _pendingInvites.add(pet);
+    }
+    if (_pendingInvites.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _processNextInvite();
+      });
+    }
+  }
 
   Future<void> _processNextInvite() async {
     if (_pendingInvites.isEmpty || _showingDialog || !mounted) return;
     _showingDialog = true;
-    final n = _pendingInvites.removeAt(0);
-    await _showInviteDialog(n);
+    final pet = _pendingInvites.removeAt(0);
+    await _showInviteDialog(pet);
     _showingDialog = false;
     if (mounted) _processNextInvite();
   }
 
-  Future<void> _showInviteDialog(Map<String, dynamic> n) async {
+  Future<void> _showInviteDialog(Pet pet) async {
     if (!mounted) return;
-    final docId = n['_docId'] as String;
-    final petId = n['petId'] as String? ?? '';
-    final petName = n['petName'] as String? ?? '';
-    final fromEmail = n['fromEmail'] as String? ?? '';
     final l10n = AppLocalizations.of(context);
     final repo = ref.read(petRepositoryProvider);
+    final myUid = ref.read(authUserProvider).valueOrNull?.uid;
+    final inviter = myUid == null ? null : pet.inviters[myUid];
 
     final accepted = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.petInviteTitle),
-        content: Text(l10n.notificationNewPetBody(fromEmail, petName)),
+        // Say who invited (set by the invite function); older invites
+        // without that info keep the generic text.
+        content: EmphasizedText(
+          value: pet.name,
+          text: (name) => inviter != null && inviter.isNotEmpty
+              ? l10n.petInviteBodyFrom(inviter, name)
+              : l10n.petInviteBody(name),
+        ),
         actions: [
           DialogActions(
             cancelLabel: l10n.petInviteReject,
@@ -62,264 +105,226 @@ class _MainShellState extends ConsumerState<MainShell> {
 
     if (!mounted) return;
 
-    if (accepted == true) {
-      await repo.markNotificationRead(docId);
-    } else if (accepted == false) {
-      if (petId.isNotEmpty) {
-        try {
-          await repo.leavePet(petId);
-        } catch (_) {}
+    var failed = false;
+    try {
+      if (accepted == true) {
+        await repo.acceptInvite(pet.id);
+      } else if (accepted == false) {
+        await repo.declineInvite(pet.id);
       }
-      await repo.markNotificationRead(docId);
+    } catch (e) {
+      // Used to be swallowed silently – the user thought they had joined.
+      debugPrint('Invite response failed: $e');
+      failed = true;
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(l10n.commonError),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
     }
-    // accepted == null → dialog zamknięty inaczej (np. back), spróbuj ponownie przy kolejnym uruchomieniu
+    // accepted == null → dialog dismissed another way (e.g. back); the invite
+    // stays in invitedIds and will reappear on the next launch. Same after a
+    // failure, so the user can retry.
+    if ((accepted == null || failed) && mounted) {
+      // allow it to be shown again in this session
+      _shownPetIds.remove(pet.id);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-
-    // Nasłuch na powiadomienia o udostępnionych zwierzakach
-    ref.listen<AsyncValue<List<Map<String, dynamic>>>>(
-      pendingNotificationsProvider,
-      (_, next) {
-        next.whenData((notifications) {
-          for (final n in notifications) {
-            final docId = n['_docId'] as String;
-            if (_shownDocIds.contains(docId)) continue;
-            _shownDocIds.add(docId);
-
-            final petName = n['petName'] as String? ?? '';
-            final fromEmail = n['fromEmail'] as String? ?? '';
-
-            // Powiadomienie systemowe
-            final notifId = docId.hashCode & 0x7FFFFFFF;
-            ref.read(notificationServiceProvider).showNow(
-              id: notifId,
-              title: l10n.notificationNewPetTitle,
-              body: l10n.notificationNewPetBody(fromEmail, petName),
-            );
-
-            // Zakolejkuj dialog akceptacji/odrzucenia
-            _pendingInvites.add(n);
-          }
-          if (_pendingInvites.isNotEmpty) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) _processNextInvite();
-            });
-          }
-        });
-      },
+    // Listen for new co-care invites
+    ref.listen<AsyncValue<List<Pet>>>(
+      pendingInvitesProvider,
+      (_, next) => next.whenData(_handleInvites),
     );
 
-    final child = widget.child;
-    final location = GoRouterState.of(context).matchedLocation;
-    final isCalendar = location.startsWith(AppRoutes.calendar);
+    final shell = widget.navigationShell;
+    // Branch order in app_router.dart: home, pets, calendar, settings.
+    final selectedIndex = shell.currentIndex;
+    // Mirrored after the frame: tabs also change without a tap (context.go).
+    if (ref.read(shellTabIndexProvider) != selectedIndex) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          ref.read(shellTabIndexProvider.notifier).state = selectedIndex;
+        }
+      });
+    }
+    final isCalendar = selectedIndex == 2;
     final calendarDate = isCalendar ? ref.watch(calendarSelectedDayProvider) : null;
-    final selectedIndex = _indexFromLocation(location);
 
+    // (Pet detail lives outside the shell and has its own add button with the
+    // petId preset, so the shell FAB never needs to pass one.)
     void onAdd() {
       final date = calendarDate ?? (isCalendar ? DateTime.now() : null);
-      final petId = _petIdFromLocation(location);
-
-      final params = <String, String>{
-        if (date != null) 'date': date.toIso8601String(),
-        if (petId != null) 'petId': petId,
-      };
-      final query = params.isEmpty
+      final query = date == null
           ? ''
-          : '?${params.entries.map((e) => '${e.key}=${Uri.encodeComponent(e.value)}').join('&')}';
+          : '?date=${Uri.encodeComponent(date.toIso8601String())}';
       context.push('${AppRoutes.eventAdd}$query');
     }
 
     return Scaffold(
-      body: child,
-      bottomNavigationBar: _CustomNavBar(
+      // The bar floats over the content; lists keep [kFloatingNavClearance]
+      // of bottom padding so their last row can scroll above it.
+      extendBody: true,
+      body: shell,
+      bottomNavigationBar: _FloatingNavBar(
         selectedIndex: selectedIndex,
-        onTap: (i) => _onTap(context, i),
+        // Tapping the active tab again returns it to its root screen.
+        onTap: (i) => shell.goBranch(i, initialLocation: i == shell.currentIndex),
         onAdd: onAdd,
+        labels: [l10n.navHome, l10n.navPets, l10n.navCalendar, l10n.navSettings],
         addTooltip: l10n.eventsAddButton,
       ),
     );
   }
-
-  int _indexFromLocation(String location) {
-    if (location.startsWith(AppRoutes.petsList)) return 1;
-    if (location.startsWith('/pets/')) return 1;
-    if (location.startsWith(AppRoutes.calendar)) return 2;
-    if (location.startsWith(AppRoutes.settings)) return 3;
-    return 0;
-  }
-
-  /// Wyciąga petId z URL /pets/:petId — zwraca null poza widokiem zwierzaka.
-  String? _petIdFromLocation(String location) {
-    if (!location.startsWith('/pets/')) return null;
-    final segment = location.substring('/pets/'.length).split('/').first;
-    if (segment.isEmpty || segment == 'add') return null;
-    return segment;
-  }
-
-  void _onTap(BuildContext context, int index) {
-    switch (index) {
-      case 0: context.go(AppRoutes.home);
-      case 1: context.go(AppRoutes.petsList);
-      case 2: context.go(AppRoutes.calendar);
-      case 3: context.go(AppRoutes.settings);
-    }
-  }
 }
 
-class _CustomNavBar extends StatelessWidget {
-  const _CustomNavBar({
+/// Bottom padding a tab's scrollable needs so its last item clears the
+/// floating navigation bar.
+const double kFloatingNavClearance = 110;
+
+/// Dark full-width bottom bar: four tabs and the gradient "add" button in the
+/// middle.
+/// The active tab is a translucent pill with a light-violet icon, so it reads
+/// differently from the solid gradient circle of the add button.
+class _FloatingNavBar extends StatelessWidget {
+  const _FloatingNavBar({
     required this.selectedIndex,
     required this.onTap,
     required this.onAdd,
+    required this.labels,
     required this.addTooltip,
   });
 
   final int selectedIndex;
   final ValueChanged<int> onTap;
   final VoidCallback onAdd;
+  final List<String> labels;
   final String addTooltip;
-
-  static const _gradient = LinearGradient(
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-    colors: [Color(0xFF7925B8), Color(0xFF250D4B)],
-  );
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final bottomPadding = MediaQuery.of(context).padding.bottom;
+    final colors = AppColors.of(context);
 
-    return Stack(
-      clipBehavior: Clip.none,
-      alignment: Alignment.topCenter,
-      children: [
-        // Pasek nawigacji
-        Container(
-          decoration: BoxDecoration(
-            color: colorScheme.surface,
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.08),
-                blurRadius: 12,
-                offset: const Offset(0, -2),
-              ),
+    Widget item(int index, Widget Function(Color color) icon) => _NavItem(
+          label: labels[index],
+          selected: selectedIndex == index,
+          onTap: () => onTap(index),
+          icon: icon,
+        );
+
+    // Full-width bar flush with the bottom edge; the background extends under
+    // the system gesture area while the items stay above it (SafeArea inside).
+    return Container(
+      decoration: BoxDecoration(
+        color: colors.navBg,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.18),
+            blurRadius: 20,
+            offset: const Offset(0, -4),
+          ),
+        ],
+      ),
+      child: SafeArea(
+        top: false,
+        child: Container(
+          height: 68,
+          padding: const EdgeInsets.symmetric(
+              horizontal: AppTheme.screenGutter),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: [
+              item(0, (c) => Icon(Icons.home_rounded, size: 26, color: c)),
+              item(1, (c) => PawSvgIcon(size: 24, color: c)),
+              _AddButton(onTap: onAdd, tooltip: addTooltip),
+              item(2, (c) => Icon(Icons.calendar_month_rounded, size: 24, color: c)),
+              item(3, (c) => Icon(Icons.tune_rounded, size: 24, color: c)),
             ],
           ),
-          child: SizedBox(
-            height: 64 + bottomPadding,
-            child: Padding(
-              padding: EdgeInsets.only(bottom: bottomPadding),
-              child: Row(
-                children: [
-                  _NavItem(
-                    icon: Icons.home_outlined,
-                    selectedIcon: Icons.home,
-                    selected: selectedIndex == 0,
-                    onTap: () => onTap(0),
-                    iconSize: 30,
-                  ),
-                  _NavItem(
-                    svgIcon: true,
-                    selected: selectedIndex == 1,
-                    onTap: () => onTap(1),
-                  ),
-                  const Expanded(child: SizedBox()),
-                  _NavItem(
-                    icon: Icons.calendar_today_outlined,
-                    selectedIcon: Icons.calendar_today,
-                    selected: selectedIndex == 2,
-                    onTap: () => onTap(2),
-                  ),
-                  _NavItem(
-                    icon: Icons.settings_outlined,
-                    selectedIcon: Icons.settings,
-                    selected: selectedIndex == 3,
-                    onTap: () => onTap(3),
-                  ),
-                ],
-              ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AddButton extends StatelessWidget {
+  const _AddButton({required this.onTap, required this.tooltip});
+
+  final VoidCallback onTap;
+  final String tooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: Semantics(
+        button: true,
+        label: tooltip,
+        child: GestureDetector(
+          onTap: onTap,
+          child: Container(
+            width: 56,
+            height: 56,
+            decoration: BoxDecoration(
+              gradient: AppTheme.gradientAccent,
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: AppTheme.accentBright.withValues(alpha: 0.55),
+                  blurRadius: 14,
+                  offset: const Offset(0, 4),
+                ),
+              ],
             ),
+            child: const Icon(Icons.add_rounded, color: Colors.white, size: 30),
           ),
         ),
-        // Środkowy przycisk — wystaje ponad pasek
-        Positioned(
-          top: -14,
-          child: Tooltip(
-            message: addTooltip,
-            child: GestureDetector(
-              onTap: onAdd,
-              child: Container(
-                width: 84,
-                height: 84,
-                decoration: BoxDecoration(
-                  color: colorScheme.surface,
-                  shape: BoxShape.circle,
-                ),
-                padding: const EdgeInsets.all(10),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: _gradient,
-                    shape: BoxShape.circle,
-                    boxShadow: [
-                      BoxShadow(
-                        color: const Color(0xFF571C90).withValues(alpha: 0.45),
-                        blurRadius: 12,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: const Icon(Icons.add, color: Colors.white, size: 32),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ],
+      ),
     );
   }
 }
 
 class _NavItem extends StatelessWidget {
   const _NavItem({
-    this.icon,
-    this.selectedIcon,
-    this.svgIcon = false,
+    required this.label,
     required this.selected,
     required this.onTap,
-    this.iconSize = 26,
+    required this.icon,
   });
 
-  final IconData? icon;
-  final IconData? selectedIcon;
-  final bool svgIcon;
+  final String label;
   final bool selected;
   final VoidCallback onTap;
-  final double iconSize;
+  final Widget Function(Color color) icon;
 
   @override
   Widget build(BuildContext context) {
-    final color = selected
-        ? const Color(0xFF7925B8)
-        : Theme.of(context).colorScheme.onSurfaceVariant;
-
-    return Expanded(
-      child: InkWell(
-        onTap: onTap,
-        customBorder: const CircleBorder(),
-        child: Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: Center(
-            child: svgIcon
-                ? PawSvgIcon(size: iconSize, color: color)
-                : Icon(
-                    selected ? (selectedIcon ?? icon!) : icon!,
-                    size: iconSize,
-                    color: color,
-                  ),
+    final colors = AppColors.of(context);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: Tooltip(
+        message: label,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(22),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            width: 64,
+            height: 44,
+            decoration: BoxDecoration(
+              color: selected ? colors.navActiveBg : Colors.transparent,
+              borderRadius: BorderRadius.circular(22),
+            ),
+            alignment: Alignment.center,
+            child: icon(selected ? colors.navActiveIcon : colors.navIcon),
           ),
         ),
       ),

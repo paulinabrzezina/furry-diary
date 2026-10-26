@@ -1,8 +1,18 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
+    // Pet photos live under the uploader's uid (StorageService.uploadPetPhoto).
+    // The app displays them through download URLs (token-based), so read here
+    // only matters for direct SDK access.
     match /pet_photos/{userId}/{allPaths=**} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      allow read, delete: if request.auth != null && request.auth.uid == userId;
+
+      // Uploads: images only, at most 5 MB — without a limit any signed-in
+      // user could store arbitrarily large files on the project's bill.
+      allow create, update: if request.auth != null
+        && request.auth.uid == userId
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
     }
 
     // Blokuj wszystko inne

@@ -43,15 +43,14 @@ void main() {
       expect(find.text('English'), findsOneWidget);
     });
 
-    testWidgets('shows 3 progress dots (step indicator)', (tester) async {
+    testWidgets('shows progress dots (step indicator)', (tester) async {
       usePhoneViewport(tester);
       await tester.pumpWidget(buildOnboarding());
       await tester.pumpAndSettle();
 
-      // The dots Row is the first Row descendant of the SafeArea Column.
-      // Each dot is an AnimatedContainer; language tiles also use AnimatedContainer
-      // so we verify at least 3 exist (the dot count).
-      expect(find.byType(AnimatedContainer), findsAtLeastNWidgets(3));
+      // Each dot is an AnimatedContainer; language tiles also use AnimatedContainer,
+      // so we just verify the indicator renders some dots.
+      expect(find.byType(AnimatedContainer), findsAtLeastNWidgets(2));
     });
 
     testWidgets('shows Next and Skip buttons on step 1', (tester) async {
@@ -67,7 +66,7 @@ void main() {
   // ── navigation ─────────────────────────────────────────────────────────────
 
   group('navigation', () {
-    testWidgets('tapping Next advances to step 2', (tester) async {
+    testWidgets('tapping Next advances to the pet step', (tester) async {
       usePhoneViewport(tester);
       await tester.pumpWidget(buildOnboarding());
       await tester.pumpAndSettle();
@@ -75,34 +74,10 @@ void main() {
       await tester.tap(find.text('Next'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Stay up to date'), findsOneWidget);
+      expect(find.text('Add your first pet'), findsOneWidget);
     });
 
-    testWidgets('tapping Skip on step 1 advances to step 2', (tester) async {
-      usePhoneViewport(tester);
-      await tester.pumpWidget(buildOnboarding());
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.text('Skip'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Stay up to date'), findsOneWidget);
-    });
-
-    testWidgets('Skip button hidden on step 3', (tester) async {
-      usePhoneViewport(tester);
-      await tester.pumpWidget(buildOnboarding());
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.text('Skip'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Skip'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Skip'), findsNothing);
-    });
-
-    testWidgets('step 3 shows Get started button instead of Next',
+    testWidgets('tapping Skip on step 1 advances to the pet step',
         (tester) async {
       usePhoneViewport(tester);
       await tester.pumpWidget(buildOnboarding());
@@ -110,6 +85,27 @@ void main() {
 
       await tester.tap(find.text('Skip'));
       await tester.pumpAndSettle();
+
+      expect(find.text('Add your first pet'), findsOneWidget);
+    });
+
+    testWidgets('Skip button hidden on the last step', (tester) async {
+      usePhoneViewport(tester);
+      await tester.pumpWidget(buildOnboarding());
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Skip'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Skip'), findsNothing);
+    });
+
+    testWidgets('last step shows Get started button instead of Next',
+        (tester) async {
+      usePhoneViewport(tester);
+      await tester.pumpWidget(buildOnboarding());
+      await tester.pumpAndSettle();
+
       await tester.tap(find.text('Skip'));
       await tester.pumpAndSettle();
 
@@ -117,13 +113,11 @@ void main() {
       expect(find.text('Next'), findsNothing);
     });
 
-    testWidgets('step 3 shows Add pet button', (tester) async {
+    testWidgets('last step shows Add pet button', (tester) async {
       usePhoneViewport(tester);
       await tester.pumpWidget(buildOnboarding());
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Skip'));
-      await tester.pumpAndSettle();
       await tester.tap(find.text('Skip'));
       await tester.pumpAndSettle();
 
@@ -136,8 +130,6 @@ void main() {
       await tester.pumpWidget(buildOnboarding());
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Skip'));
-      await tester.pumpAndSettle();
       await tester.tap(find.text('Skip'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Get started'));
@@ -171,17 +163,6 @@ void main() {
 
       // check_circle moved to Polski; still exactly one visible
       expect(find.byIcon(Icons.check_circle), findsOneWidget);
-    });
-
-    testWidgets('step 2 shows Allow notifications button', (tester) async {
-      usePhoneViewport(tester);
-      await tester.pumpWidget(buildOnboarding());
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.text('Next'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Allow notifications'), findsOneWidget);
     });
   });
 }

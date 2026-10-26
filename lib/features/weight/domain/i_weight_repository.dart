@@ -10,5 +10,12 @@ abstract class IWeightRepository {
     String? note,
   });
 
+  Future<void> updateWeight({
+    required String id,
+    required double weight,
+    required DateTime date,
+    String? note,
+  });
+
   Future<void> deleteWeight(String id);
 }

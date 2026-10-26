@@ -10,7 +10,7 @@ class ErrorView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Szczegóły błędu widoczne tylko w trybie debug — nigdy dla użytkownika.
+    // Error details visible only in debug mode – never to the user.
     if (kDebugMode) debugPrint('[ErrorView] $error');
 
     final l10n = AppLocalizations.of(context);

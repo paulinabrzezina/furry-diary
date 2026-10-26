@@ -1,15 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Uprawnienia -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.CAMERA"/>
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
-    <!-- Dokładne alarmy (Android 12+) dla powiadomień -->
+    <!-- Exact alarms (Android 12+) for reminders. USE_EXACT_ALARM is not
+         declared: Google Play allows it only for alarm-clock/calendar apps.
+         Without SCHEDULE_EXACT_ALARM granted, NotificationService falls back
+         to inexact scheduling. -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
-    <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>
     <!-- Powiadomienia (Android 13+) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
 
@@ -24,8 +27,11 @@
         android:label="FurryDiary"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
         android:requestLegacyExternalStorage="true"
-        android:enableOnBackInvokedCallback="true">
+        android:enableOnBackInvokedCallback="true"
+        tools:replace="android:allowBackup">
 
         <activity
             android:name=".MainActivity"
@@ -47,6 +53,13 @@
             </intent-filter>
         </activity>
 
+        <!-- Receives the alarm and actually displays a scheduled notification.
+             flutter_local_notifications >= 16 no longer declares it itself —
+             without it zonedSchedule() succeeds but nothing is ever shown. -->
+        <receiver
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver"
+            android:exported="false"/>
+
         <!-- Odbiorca do ponownego planowania powiadomień po restarcie -->
         <receiver
             android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver"
@@ -55,6 +68,7 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
                 <action android:name="android.intent.action.QUICKBOOT_POWERON"/>
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>
                 <category android:name="android.intent.category.DEFAULT"/>
             </intent-filter>
         </receiver>
@@ -68,9 +82,22 @@
             android:name="flutterEmbedding"
             android:value="2"/>
 
-        <!-- Wyłącz Impeller — znany bug z ImageFilter + dziedziczona przezroczystość -->
+        <!-- Impeller is ON (Flutter default since 3.27). It was disabled here over
+             an ImageFilter + inherited-opacity bug in older Flutter; with Skia
+             every first run of an animation stutters while shaders compile,
+             which made page transitions feel janky. If the blurred blobs on
+             splash/login render wrong on a device, re-add
+             io.flutter.embedding.android.EnableImpeller = false. -->
+
+
+        <!-- Domyślny kanał powiadomień FCM (gdy aplikacja jest w tle/zabita) -->
         <meta-data
-            android:name="io.flutter.embedding.android.EnableImpeller"
-            android:value="false"/>
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="furry_diary_channel"/>
+
+        <!-- Monochrome status-bar icon for FCM notifications shown by the system -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_notification"/>
     </application>
 </manifest>

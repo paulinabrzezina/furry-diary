@@ -1,9 +1,9 @@
 import 'package:intl/intl.dart';
 
 abstract final class AppDateUtils {
-  /// Format daty zależny od języka:
-  /// PL → d/MM.yyyy (np. 5/04.2026)
-  /// EN → MM/dd/yyyy (np. 04/05/2026)
+  /// Locale-dependent date format:
+  /// PL → d/MM.yyyy (e.g. 5/04.2026)
+  /// EN → MM/dd/yyyy (e.g. 04/05/2026)
   static String formatDate(DateTime date, {String locale = 'pl'}) {
     if (locale == 'pl') {
       return DateFormat("d.MM.yyyy").format(date);
@@ -22,7 +22,7 @@ abstract final class AppDateUtils {
     return DateFormat.Hm().format(date);
   }
 
-  /// Zwraca "Dziś", "Jutro" lub sformatowaną datę.
+  /// Returns "Today", "Tomorrow", or the formatted date.
   static String smartDate(DateTime date, {String locale = 'pl'}) {
     final today = DateTime.now();
     if (isSameDay(date, today)) {
@@ -34,29 +34,35 @@ abstract final class AppDateUtils {
     return formatDate(date, locale: locale);
   }
 
-  /// Zwraca pełne lata między datą urodzenia a dziś.
-  static int ageInYears(DateTime birthDate) {
-    final today = DateTime.now();
-    int age = today.year - birthDate.year;
-    if (today.month < birthDate.month ||
-        (today.month == birthDate.month && today.day < birthDate.day)) {
-      age--;
-    }
-    return age;
-  }
+  /// Returns the number of full years between the birth date and today.
+  static int ageInYears(DateTime birthDate, {DateTime? now}) =>
+      ageInMonths(birthDate, now: now) ~/ 12;
 
-  static int ageInMonths(DateTime birthDate) {
-    final today = DateTime.now();
-    return (today.year - birthDate.year) * 12 +
+  static int ageInMonths(DateTime birthDate, {DateTime? now}) {
+    final today = now ?? DateTime.now();
+    var months = (today.year - birthDate.year) * 12 +
         today.month -
         birthDate.month;
+    // A month counts only once its day is reached (born 25.10, on 24.10 three
+    // years later it's 35 months – it used to say "2 years 12 months"). A
+    // birthday past the end of a shorter month counts on its last day
+    // (born 31.01 → a full month on 28/29.02, 30.04…; born 29.02 → 28.02).
+    final lastDayThisMonth = DateTime(today.year, today.month + 1, 0).day;
+    final dueDay = birthDate.day > lastDayThisMonth
+        ? lastDayThisMonth
+        : birthDate.day;
+    if (today.day < dueDay) months--;
+    return months;
   }
 
   static bool isSameDay(DateTime a, DateTime b) =>
       a.year == b.year && a.month == b.month && a.day == b.day;
 
-  /// Parsuje datę z query parametru URL z walidacją zakresu 2000–2100.
-  /// Zwraca null dla nieprawidłowych lub poza-zakresowych dat.
+  /// Midnight of the given day (drops the time of day).
+  static DateTime dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
+
+  /// Parses a date from a URL query parameter, validating the 2000–2100 range.
+  /// Returns null for invalid or out-of-range dates.
   static DateTime? parseUrlDate(String? raw) {
     if (raw == null) return null;
     final dt = DateTime.tryParse(raw);

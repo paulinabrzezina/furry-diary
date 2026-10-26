@@ -1,0 +1,250 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:furry_diary/core/services/notification_service.dart';
+import 'package:furry_diary/features/events/data/reminder_sync.dart';
+import 'package:furry_diary/features/events/domain/event_model.dart';
+import 'package:furry_diary/features/events/domain/event_type.dart';
+import 'package:furry_diary/features/events/domain/recurrence_config.dart';
+import 'package:furry_diary/features/pets/domain/pet_model.dart';
+import 'package:furry_diary/features/pets/domain/pet_species.dart';
+import 'package:mocktail/mocktail.dart';
+
+class MockNotificationService extends Mock implements NotificationService {}
+
+void main() {
+  final now = DateTime(2026, 5, 10, 12, 0);
+  const pet = Pet(
+    id: 'pet-1',
+    userId: 'alice',
+    ownerIds: ['alice', 'bob'],
+    name: 'Rex',
+    species: PetSpecies.dog,
+  );
+
+  PetEvent event({
+    String id = 'e1',
+    String? petId = 'pet-1',
+    DateTime? at,
+    int? reminder = 30,
+    bool isDone = false,
+    bool isTemplate = false,
+    RecurrenceConfig? recurrence,
+    List<String> completions = const [],
+  }) =>
+      PetEvent(
+        id: id,
+        userId: 'bob', // created by the co-owner – must still remind alice
+        petId: petId,
+        title: 'Vaccine',
+        type: EventType.values.first,
+        dateTime: at ?? DateTime(2026, 5, 11, 9, 0),
+        reminderMinutes: reminder,
+        isDone: isDone,
+        isTemplate: isTemplate,
+        recurrence: recurrence,
+        recurrenceCompletions: completions,
+      );
+
+  group('computeReminders', () {
+    test('schedules future events of any co-owner, with pet name and time', () {
+      final r = computeReminders(
+          events: [event()], templates: [], pets: [pet], now: now);
+      expect(r, hasLength(1));
+      expect(r.single.id, reminderIdFor('e1'));
+      expect(r.single.at, DateTime(2026, 5, 11, 8, 30));
+      expect(r.single.title, 'Vaccine');
+      expect(r.single.body, 'Rex · 09:00');
+    });
+
+    test('skips done events, events without reminder and past reminders', () {
+      final r = computeReminders(
+        events: [
+          event(id: 'done', isDone: true),
+          event(id: 'none', reminder: null),
+          event(id: 'past', at: DateTime(2026, 5, 10, 12, 10)), // reminder 11:40
+        ],
+        templates: [],
+        pets: [pet],
+        now: now,
+      );
+      expect(r, isEmpty);
+    });
+
+    test('personal event body is just the time', () {
+      final r = computeReminders(
+          events: [event(petId: null)], templates: [], pets: [], now: now);
+      expect(r.single.body, '09:00');
+    });
+
+    test('fixed series: next occurrence whose reminder is still ahead', () {
+      const daily = RecurrenceConfig(
+          type: RecurrenceType.fixed, interval: 1, unit: RecurrenceUnit.days);
+      final tmpl = event(
+        id: 't1',
+        isTemplate: true,
+        recurrence: daily,
+        at: DateTime(2026, 5, 1, 12, 15), // daily 12:15, reminder 11:45
+        // tomorrow's dose already ticked off in advance
+        completions: const ['2026-05-11'],
+      );
+      final r = computeReminders(
+          events: [], templates: [tmpl], pets: [pet], now: now);
+      // today 12:15 → reminder 11:45 already passed; 11.05 completed → 12.05
+      expect(r.single.at, DateTime(2026, 5, 12, 11, 45));
+      expect(r.single.id, reminderIdFor('t1'));
+    });
+
+    test('templates in the events list are not scheduled twice', () {
+      const daily = RecurrenceConfig(
+          type: RecurrenceType.fixed, interval: 1, unit: RecurrenceUnit.days);
+      final tmpl = event(id: 't1', isTemplate: true, recurrence: daily);
+      final r = computeReminders(
+          events: [tmpl], templates: [tmpl], pets: [pet], now: now);
+      expect(r, hasLength(1));
+    });
+
+    test('keeps only the nearest [limit] reminders, sorted', () {
+      final events = [
+        for (var i = 0; i < 5; i++)
+          event(id: 'e$i', at: DateTime(2026, 6, 5 - i, 9)),
+      ];
+      final r = computeReminders(
+          events: events, templates: [], pets: [pet], now: now, limit: 3);
+      expect(r.map((e) => e.eventId), ['e4', 'e3', 'e2']);
+    });
+
+    test('a stored interval of 0 does not hang', () {
+      const broken = RecurrenceConfig(
+          type: RecurrenceType.fixed, interval: 0, unit: RecurrenceUnit.months);
+      final tmpl = event(id: 't0', isTemplate: true, recurrence: broken);
+      expect(
+        computeReminders(events: [], templates: [tmpl], pets: [], now: now),
+        hasLength(1),
+      );
+    });
+  });
+
+  group('ReminderSync', () {
+    late MockNotificationService notifications;
+    late ReminderSync sync;
+
+    ReminderSpec spec(int id, {String title = 'T'}) => ReminderSpec(
+          id: id,
+          eventId: 'ev$id',
+          title: title,
+          body: 'b',
+          at: DateTime(2030, 1, 1, 8),
+        );
+
+    setUp(() {
+      notifications = MockNotificationService();
+      sync = ReminderSync(notifications);
+      when(() => notifications.pendingIds()).thenAnswer((_) async => <int>{});
+      when(() => notifications.cancelNotification(any()))
+          .thenAnswer((_) async {});
+      when(() => notifications.cancelAll()).thenAnswer((_) async {});
+      when(() => notifications.scheduleEventReminder(
+            id: any(named: 'id'),
+            title: any(named: 'title'),
+            body: any(named: 'body'),
+            scheduledAt: any(named: 'scheduledAt'),
+            payload: any(named: 'payload'),
+            promptForPermission: any(named: 'promptForPermission'),
+          )).thenAnswer((_) async {});
+    });
+
+    test('schedules wanted reminders without prompting for permission',
+        () async {
+      await sync.apply([spec(1)]);
+      verify(() => notifications.scheduleEventReminder(
+            id: 1,
+            title: 'T',
+            body: 'b',
+            scheduledAt: DateTime(2030, 1, 1, 8),
+            payload: '/events/ev1',
+            promptForPermission: false,
+          )).called(1);
+    });
+
+    test('cancels pending reminders that are no longer wanted', () async {
+      when(() => notifications.pendingIds())
+          .thenAnswer((_) async => {1, 99});
+      await sync.apply([spec(1)]);
+      verify(() => notifications.cancelNotification(99)).called(1);
+      verifyNever(() => notifications.cancelNotification(1));
+    });
+
+    test('does not reschedule an unchanged, still pending reminder', () async {
+      await sync.apply([spec(1)]);
+      when(() => notifications.pendingIds()).thenAnswer((_) async => {1});
+      await sync.apply([spec(1)]);
+      verify(() => notifications.scheduleEventReminder(
+            id: 1,
+            title: any(named: 'title'),
+            body: any(named: 'body'),
+            scheduledAt: any(named: 'scheduledAt'),
+            payload: any(named: 'payload'),
+            promptForPermission: any(named: 'promptForPermission'),
+          )).called(1);
+    });
+
+    test('reschedules when the content changes', () async {
+      await sync.apply([spec(1)]);
+      when(() => notifications.pendingIds()).thenAnswer((_) async => {1});
+      await sync.apply([spec(1, title: 'Renamed')]);
+      verify(() => notifications.scheduleEventReminder(
+            id: 1,
+            title: 'Renamed',
+            body: any(named: 'body'),
+            scheduledAt: any(named: 'scheduledAt'),
+            payload: any(named: 'payload'),
+            promptForPermission: false,
+          )).called(1);
+    });
+
+    test('one failing reminder does not abort the rest of the batch',
+        () async {
+      when(() => notifications.scheduleEventReminder(
+            id: 1,
+            title: any(named: 'title'),
+            body: any(named: 'body'),
+            scheduledAt: any(named: 'scheduledAt'),
+            payload: any(named: 'payload'),
+            promptForPermission: any(named: 'promptForPermission'),
+          )).thenThrow(ArgumentError('boom'));
+      await sync.apply([spec(1), spec(2)]);
+      verify(() => notifications.scheduleEventReminder(
+            id: 2,
+            title: any(named: 'title'),
+            body: any(named: 'body'),
+            scheduledAt: any(named: 'scheduledAt'),
+            payload: any(named: 'payload'),
+            promptForPermission: any(named: 'promptForPermission'),
+          )).called(1);
+    });
+
+    test('skips reminders whose moment has already passed', () async {
+      final past = ReminderSpec(
+        id: 7,
+        eventId: 'ev7',
+        title: 'T',
+        body: 'b',
+        at: DateTime.now().subtract(const Duration(minutes: 1)),
+      );
+      await sync.apply([past]);
+      verifyNever(() => notifications.scheduleEventReminder(
+            id: any(named: 'id'),
+            title: any(named: 'title'),
+            body: any(named: 'body'),
+            scheduledAt: any(named: 'scheduledAt'),
+            payload: any(named: 'payload'),
+            promptForPermission: any(named: 'promptForPermission'),
+          ));
+    });
+
+    test('clear() cancels everything (sign-out)', () async {
+      await sync.apply([spec(1)]);
+      await sync.clear();
+      verify(() => notifications.cancelAll()).called(1);
+    });
+  });
+}

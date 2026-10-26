@@ -6,6 +6,7 @@ import '../../products/domain/product_entry.dart';
 abstract class IAdminRepository {
   Stream<List<AppUser>> watchAllUsers();
   Future<void> setUserRole(String uid, UserRole role);
+  Future<void> deleteUser(String uid);
 
   Stream<List<ProductEntry>> watchAllProducts();
   Future<void> addProduct({

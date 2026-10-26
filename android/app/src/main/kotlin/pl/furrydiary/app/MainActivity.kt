@@ -1,4 +1,4 @@
-package com.example.furry_diary
+package pl.furrydiary.app
 
 import io.flutter.embedding.android.FlutterActivity
 

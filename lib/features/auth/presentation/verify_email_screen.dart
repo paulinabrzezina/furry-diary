@@ -1,18 +1,14 @@
-import 'dart:math' as math;
-import 'dart:ui';
-
 import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuthException;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
-import 'package:google_fonts/google_fonts.dart';
 
-import '../../../core/providers/onboarding_provider.dart';
 import '../../../core/router/app_router.dart';
 import '../../../l10n/app_localizations.dart';
 import '../data/auth_repository.dart';
 import '../../../shared/widgets/gradient_button.dart';
+import '../../../core/theme/app_theme.dart';
+import 'auth_widgets.dart';
 
 class VerifyEmailScreen extends ConsumerStatefulWidget {
   const VerifyEmailScreen({super.key});
@@ -39,7 +35,7 @@ class _VerifyEmailScreenState extends ConsumerState<VerifyEmailScreen> {
     try {
       await ref.read(authRepositoryProvider).sendEmailVerification();
     } catch (_) {
-      // Błąd ignorowany — użytkownik może użyć przycisku "Wyślij ponownie"
+      // Error ignored – the user can use the "Send again" button
     }
   }
 
@@ -52,7 +48,7 @@ class _VerifyEmailScreenState extends ConsumerState<VerifyEmailScreen> {
       final verified = await ref.read(authRepositoryProvider).reloadAndCheckVerified();
       if (!mounted) return;
       if (verified) {
-        // E-mail potwierdzony — wchodzimy dalej; router sprawdzi onboarding
+        // E-mail confirmed – proceed; the router will check onboarding
         context.go(AppRoutes.home);
       } else {
         setState(() {
@@ -97,182 +93,103 @@ class _VerifyEmailScreenState extends ConsumerState<VerifyEmailScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final theme = Theme.of(context);
+    final colors = AppColors.of(context);
 
     return Scaffold(
-      body: DecoratedBox(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Color(0xFFE8D0FF), Color(0xFFF8F0FF)],
-          ),
-        ),
-        child: Stack(
-          children: [
-            // Łapki w tle
-            Positioned(
-              top: 100,
-              left: -5,
-              child: RepaintBoundary(
-                child: ImageFiltered(
-                  imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                  child: Transform.rotate(
-                    angle: -30 * math.pi / 180,
-                    child: SvgPicture.asset(
-                      'assets/icons/paw.svg',
-                      width: 105,
-                      colorFilter: ColorFilter.mode(
-                        Colors.white.withValues(alpha: 0.35),
-                        BlendMode.srcIn,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              top: 120,
-              right: -42,
-              child: RepaintBoundary(
-                child: ImageFiltered(
-                  imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                  child: Transform.rotate(
-                    angle: 20 * math.pi / 180,
-                    child: SvgPicture.asset(
-                      'assets/icons/paw.svg',
-                      width: 95,
-                      colorFilter: ColorFilter.mode(
-                        Colors.white.withValues(alpha: 0.35),
-                        BlendMode.srcIn,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              left: -20,
-              bottom: 110,
-              child: RepaintBoundary(
-                child: ImageFiltered(
-                  imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                  child: Transform.rotate(
-                    angle: 25 * math.pi / 180,
-                    child: SvgPicture.asset(
-                      'assets/icons/paw.svg',
-                      width: 100,
-                      colorFilter: ColorFilter.mode(
-                        Colors.white.withValues(alpha: 0.85),
-                        BlendMode.srcIn,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              right: -20,
-              bottom: 40,
-              child: RepaintBoundary(
-                child: ImageFiltered(
-                  imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                  child: Transform.rotate(
-                    angle: -25 * math.pi / 180,
-                    child: SvgPicture.asset(
-                      'assets/icons/paw.svg',
-                      width: 100,
-                      colorFilter: ColorFilter.mode(
-                        Colors.white.withValues(alpha: 0.85),
-                        BlendMode.srcIn,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
+      body: AuthBackground(
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Center(child: AuthLogo()),
+                  const SizedBox(height: 40),
 
-            // Treść
-            SafeArea(
-              child: Center(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
+                  AuthCard(
                     children: [
-                      // Logo
-                      Text(
-                        'FurryDiary',
-                        style: GoogleFonts.pacifico(
-                          fontSize: 52,
-                          color: const Color(0xFF571C90),
-                          shadows: const [
-                            Shadow(
-                              color: Colors.white,
-                              offset: Offset(0, 2),
-                              blurRadius: 16,
-                            ),
-                          ],
+                      Center(
+                        child: Container(
+                          width: 64,
+                          height: 64,
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.primaryContainer,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(Icons.mark_email_unread_outlined,
+                              size: 30,
+                              color: theme.colorScheme.onPrimaryContainer),
                         ),
                       ),
-                      const SizedBox(height: 48),
-
-                      // Treść
+                      const SizedBox(height: 14),
                       Text(
-                        l10n.verifyEmailBody,
-                        style: theme.textTheme.bodyLarge?.copyWith(
-                          color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
-                        ),
+                        l10n.verifyEmailTitle,
+                        style: theme.textTheme.titleLarge
+                            ?.copyWith(fontWeight: FontWeight.w800),
                         textAlign: TextAlign.center,
                       ),
                       const SizedBox(height: 8),
-
-                      // Adres e-mail — pogrubiony, jedna linia
                       Text(
-                        _email,
-                        style: theme.textTheme.bodyLarge?.copyWith(
-                          fontWeight: FontWeight.bold,
-                          color: theme.colorScheme.onSurface,
+                        l10n.verifyEmailBody,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
                         ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.center,
                       ),
                       const SizedBox(height: 12),
 
-                      // Podpowiedź o spamie
+                      // E-mail address – bold, single line, on a soft pill
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: colors.ground,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Text(
+                          _email,
+                          style: theme.textTheme.titleSmall
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+
+                      // Spam hint
                       Row(
                         mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Icon(Icons.info_outline,
-                              size: 14,
-                              color: theme.colorScheme.onSurface.withValues(alpha: 0.4)),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 1),
+                            child: Icon(Icons.info_outline,
+                                size: 14,
+                                color: theme.colorScheme.onSurfaceVariant),
+                          ),
                           const SizedBox(width: 4),
-                          Text(
-                            l10n.verifyEmailSpamHint,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurface.withValues(alpha: 0.45),
+                          Flexible(
+                            child: Text(
+                              l10n.verifyEmailSpamHint,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 32),
+                      const SizedBox(height: 20),
 
-                      // Komunikat (sukces lub błąd)
+                      // Message (success or error)
                       if (_message != null) ...[
-                        Text(
-                          _message!,
-                          style: TextStyle(
-                            color: _messageIsError
-                                ? theme.colorScheme.error
-                                : Colors.green.shade700,
-                            fontWeight: FontWeight.w500,
-                          ),
-                          textAlign: TextAlign.center,
-                        ),
-                        const SizedBox(height: 16),
+                        AuthMessageBox(_message!, isError: _messageIsError),
+                        const SizedBox(height: 14),
                       ],
 
-                      // Przycisk: potwierdziłem
+                      // Button: I confirmed
                       GradientButton(
                         onPressed: _checkLoading ? null : _check,
                         child: _checkLoading
@@ -284,9 +201,9 @@ class _VerifyEmailScreenState extends ConsumerState<VerifyEmailScreen> {
                               )
                             : Text(l10n.verifyEmailCheck),
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
 
-                      // Wyślij ponownie
+                      // Send again
                       OutlinedButton.icon(
                         onPressed: _resendLoading ? null : _resend,
                         icon: _resendLoading
@@ -298,30 +215,34 @@ class _VerifyEmailScreenState extends ConsumerState<VerifyEmailScreen> {
                             : const Icon(Icons.send_outlined, size: 18),
                         label: Text(l10n.verifyEmailResend),
                         style: OutlinedButton.styleFrom(
-                          minimumSize: const Size(double.infinity, 48),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-
-                      // Wyloguj
-                      TextButton(
-                        onPressed: _logout,
-                        child: Text(
-                          l10n.verifyEmailLogout,
-                          style: TextStyle(
-                            color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
-                          ),
+                          minimumSize: const Size(double.infinity, 52),
+                          side: BorderSide(color: colors.outlineSoft),
+                          textStyle: theme.textTheme.titleSmall
+                              ?.copyWith(fontWeight: FontWeight.w700),
                         ),
                       ),
                     ],
                   ),
-                ),
+                  const SizedBox(height: 12),
+
+                  // Log out
+                  Center(
+                    child: TextButton.icon(
+                      onPressed: _logout,
+                      icon: const Icon(Icons.logout_rounded, size: 18),
+                      label: Text(
+                        l10n.verifyEmailLogout,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      style: TextButton.styleFrom(
+                        foregroundColor: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
-          ],
+          ),
         ),
       ),
     );

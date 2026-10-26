@@ -25,7 +25,9 @@ class PetEvent extends Equatable {
     this.isTemplate = false,
     this.recurrenceExceptions = const [],
     this.recurrenceCompletions = const [],
+    this.recurrenceDoneAt = const {},
     this.templateId,
+    this.viewerIds = const [],
   });
 
   final String id;
@@ -37,32 +39,42 @@ class PetEvent extends Equatable {
   final String? notes;
   final ReminderMinutes reminderMinutes;
   final bool isDone;
-  /// Data wykonania (ustawiana przy markAsDone dla zwykłych wydarzeń).
+  /// When the event was actually done (markAsDone, editable afterwards).
+  /// For a virtual occurrence it comes from the template's [recurrenceDoneAt].
   final DateTime? doneAt;
   final int? notificationId;
   final RecurrenceConfig? recurrence;
 
-  /// Preparat (dla: leczenie, szczepienie, odrobaczanie).
+  /// Product (for: treatment, vaccination, deworming).
   final String? product;
 
-  /// Choroba (tylko dla: szczepienie).
+  /// Disease (only for: vaccination).
   final String? disease;
 
-  /// True jeśli to jest dokument szablonu serii powtarzalnej (fixed).
-  /// Szablony nie są wyświetlane bezpośrednio — generują wirtualne wystąpienia.
+  /// True if this is a recurring series template document (fixed).
+  /// Templates are not displayed directly – they generate virtual occurrences.
   final bool isTemplate;
 
-  /// Klucze dat (YYYY-MM-DD) usuniętych wystąpień (tylko na szablonie).
+  /// Date keys (YYYY-MM-DD) of removed occurrences (only on the template).
   final List<String> recurrenceExceptions;
 
-  /// Klucze dat (YYYY-MM-DD) ukończonych wystąpień (tylko na szablonie).
+  /// Date keys (YYYY-MM-DD) of completed occurrences (only on the template).
   final List<String> recurrenceCompletions;
 
-  /// ID szablonu — ustawione na wirtualnych wystąpieniach generowanych z szablonu.
-  /// Null dla zwykłych wydarzeń i dla samych szablonów.
+  /// Occurrence key → when that occurrence was actually done (only on the
+  /// template). Keys without an entry were ticked by older versions.
+  final Map<String, DateTime> recurrenceDoneAt;
+
+  /// Template ID – set on virtual occurrences generated from a template.
+  /// Null for regular events and for the templates themselves.
   final String? templateId;
 
-  /// Wirtualne wystąpienie jest "done" jeśli jego data jest w recurrenceCompletions szablonu.
+  /// UIDs of users who can see the event (for queries). For a pet event
+  /// = the pet's ownerIds; for a personal event = [creator]. Authorization
+  /// in the rules is based on the pet document – this field is just a helper.
+  final List<String> viewerIds;
+
+  /// A virtual occurrence is "done" if its date is in the template's recurrenceCompletions.
   bool get isVirtual => templateId != null;
 
   factory PetEvent.fromFirestore(DocumentSnapshot doc) {
@@ -90,7 +102,15 @@ class PetEvent extends Equatable {
       recurrenceCompletions: (data['recurrenceCompletions'] as List<dynamic>?)
               ?.cast<String>() ??
           const [],
+      recurrenceDoneAt: {
+        for (final e in ((data['recurrenceDoneAt'] as Map<String, dynamic>?) ??
+                const {})
+            .entries)
+          if (e.value is Timestamp) e.key: (e.value as Timestamp).toDate(),
+      },
       templateId: data['templateId'] as String?,
+      viewerIds:
+          (data['viewerIds'] as List<dynamic>?)?.cast<String>() ?? const [],
     );
   }
 
@@ -111,7 +131,12 @@ class PetEvent extends Equatable {
         'isTemplate': isTemplate,
         'recurrenceExceptions': recurrenceExceptions,
         'recurrenceCompletions': recurrenceCompletions,
+        'recurrenceDoneAt': {
+          for (final e in recurrenceDoneAt.entries)
+            e.key: Timestamp.fromDate(e.value),
+        },
         'templateId': templateId,
+        'viewerIds': viewerIds,
       };
 
   PetEvent copyWith({
@@ -120,17 +145,19 @@ class PetEvent extends Equatable {
     EventType? type,
     DateTime? dateTime,
     Object? notes = _sentinel,
-    ReminderMinutes? reminderMinutes,
+    Object? reminderMinutes = _sentinel,
     bool? isDone,
     Object? doneAt = _sentinel,
     int? notificationId,
     bool? isTemplate,
     List<String>? recurrenceExceptions,
     List<String>? recurrenceCompletions,
+    Map<String, DateTime>? recurrenceDoneAt,
     Object? recurrence = _sentinel,
     Object? product = _sentinel,
     Object? disease = _sentinel,
     Object? templateId = _sentinel,
+    List<String>? viewerIds,
   }) =>
       PetEvent(
         id: id,
@@ -140,7 +167,9 @@ class PetEvent extends Equatable {
         type: type ?? this.type,
         dateTime: dateTime ?? this.dateTime,
         notes: notes == _sentinel ? this.notes : notes as String?,
-        reminderMinutes: reminderMinutes ?? this.reminderMinutes,
+        reminderMinutes: reminderMinutes == _sentinel
+            ? this.reminderMinutes
+            : reminderMinutes as ReminderMinutes,
         isDone: isDone ?? this.isDone,
         doneAt: doneAt == _sentinel ? this.doneAt : doneAt as DateTime?,
         notificationId: notificationId ?? this.notificationId,
@@ -148,6 +177,7 @@ class PetEvent extends Equatable {
         recurrenceExceptions: recurrenceExceptions ?? this.recurrenceExceptions,
         recurrenceCompletions:
             recurrenceCompletions ?? this.recurrenceCompletions,
+        recurrenceDoneAt: recurrenceDoneAt ?? this.recurrenceDoneAt,
         recurrence: recurrence == _sentinel
             ? this.recurrence
             : recurrence as RecurrenceConfig?,
@@ -155,6 +185,7 @@ class PetEvent extends Equatable {
         disease: disease == _sentinel ? this.disease : disease as String?,
         templateId:
             templateId == _sentinel ? this.templateId : templateId as String?,
+        viewerIds: viewerIds ?? this.viewerIds,
       );
 
   @override
@@ -162,9 +193,9 @@ class PetEvent extends Equatable {
         id, userId, petId, title, type, dateTime,
         notes, reminderMinutes, isDone, doneAt, notificationId, recurrence,
         product, disease, isTemplate, recurrenceExceptions,
-        recurrenceCompletions, templateId,
+        recurrenceCompletions, recurrenceDoneAt, templateId, viewerIds,
       ];
 }
 
-// Sentinel do rozróżnienia null od "nie zmieniaj" w copyWith
+// Sentinel to distinguish null from "don't change" in copyWith
 const _sentinel = Object();

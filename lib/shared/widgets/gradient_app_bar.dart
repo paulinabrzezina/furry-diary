@@ -29,11 +29,9 @@ class GradientAppBar extends StatelessWidget implements PreferredSizeWidget {
       bottom: bottom,
       leading: leading,
       automaticallyImplyLeading: automaticallyImplyLeading,
-      titleTextStyle: Theme.of(context).appBarTheme.titleTextStyle?.copyWith(
-            fontWeight: FontWeight.w500,
-          ) ??
+      titleTextStyle: Theme.of(context).appBarTheme.titleTextStyle ??
           Theme.of(context).textTheme.titleLarge?.copyWith(
-            fontWeight: FontWeight.w500,
+            fontWeight: FontWeight.w800,
             color: Theme.of(context).colorScheme.onSurface,
           ),
       foregroundColor: Theme.of(context).colorScheme.onSurface,

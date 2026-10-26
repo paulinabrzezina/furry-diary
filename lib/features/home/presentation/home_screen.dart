@@ -1,129 +1,285 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 
-import '../../../core/router/app_router.dart';
+import '../../../core/providers/locale_provider.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/date_utils.dart';
+import '../../../core/widgets/main_shell.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../shared/widgets/error_view.dart';
 import '../../../shared/widgets/event_tile.dart';
-import '../../../shared/widgets/gradient_app_bar.dart';
-import '../../../shared/widgets/paw_svg_icon.dart';
-import '../../../shared/widgets/polaroid_pet_card.dart';
+import '../../../shared/widgets/empty_pets.dart';
+import '../../../shared/widgets/pet_cards.dart';
+import '../../../shared/widgets/screen_header.dart';
 import '../../events/data/event_repository.dart';
-import '../../events/domain/event_model.dart';
 import '../../pets/data/pet_repository.dart';
-import '../../pets/domain/pet_model.dart';
 
-class HomeScreen extends ConsumerWidget {
+class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends ConsumerState<HomeScreen> {
+  final _petsScroll = ScrollController();
+
+  @override
+  void dispose() {
+    _petsScroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // The tab stays alive between switches; put the pets strip back at the
+    // start when the user leaves it, so it opens on the first pet again.
+    ref.listen<int>(shellTabIndexProvider, (prev, next) {
+      if (prev == 0 && next != 0 && _petsScroll.hasClients) {
+        _petsScroll.jumpTo(0);
+      }
+    });
     final l10n = AppLocalizations.of(context);
+    final locale = ref.watch(localeProvider).languageCode;
     final petsAsync = ref.watch(petsStreamProvider);
-    final upcomingAsync = ref.watch(upcomingEventsProvider);
+    final today = DateFormat.MMMMEEEEd(locale).format(DateTime.now());
 
     return Scaffold(
-      appBar: GradientAppBar(title: Text(l10n.navHome)),
-      body: petsAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => ErrorView(error: e),
-        data: (pets) {
-          if (pets.isEmpty) {
-            return Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  PawSvgIcon(size: 80, color: Theme.of(context).colorScheme.outline),
-                  const SizedBox(height: 16),
-                  Text(l10n.petsListEmpty,
-                      style: Theme.of(context).textTheme.bodyLarge),
-                  const SizedBox(height: 16),
-                  OutlinedButton(
-                    onPressed: () => context.push(AppRoutes.petAdd),
-                    child: Text(l10n.petAddButton),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ScreenHeader(title: l10n.homeGreeting, overline: today),
+          Expanded(
+            child: petsAsync.when(
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (e, _) => ErrorView(error: e),
+              data: (pets) {
+                if (pets.isEmpty) {
+                  return const EmptyPets();
+                }
+
+                final upcoming = ref.watch(upcomingEventsProvider);
+                final overdue = ref.watch(overdueEventsProvider);
+                final overduePets = ref.watch(overduePetIdsProvider);
+                final now = DateTime.now();
+                final todayCount = upcoming
+                    .where((e) => AppDateUtils.isSameDay(e.dateTime, now))
+                    .length;
+                final weekEnd =
+                    AppDateUtils.dateOnly(now).add(const Duration(days: 7));
+                final weekCount =
+                    upcoming.where((e) => e.dateTime.isBefore(weekEnd)).length;
+
+                // Horizontal padding per child (not on the list) so the pets
+                // strip can run edge to edge.
+                return ListView(
+                  padding:
+                      const EdgeInsets.fromLTRB(0, 12, 0, kFloatingNavClearance),
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: AppTheme.screenGutter),
+                      child: _TodoCard(
+                        overdue: overdue.length,
+                        today: todayCount,
+                        week: weekCount,
+                      ),
+                    ),
+                    _SectionHeader(title: l10n.petsListTitle),
+                    // One row that scrolls sideways, edge to edge – all pets
+                    // are reachable here, so no "see all" link.
+                    LayoutBuilder(builder: (context, constraints) {
+                      // Size the avatars so the last visible one is cut in
+                      // half at the right edge – the cue that the row
+                      // scrolls. (Whole avatars ending flush at the edge
+                      // looked like the complete list.)
+                      const pad = AppTheme.screenGutter, gap = 14.0, minSize = 62.0;
+                      final width = constraints.maxWidth - pad;
+                      // Whole avatars that fit at minSize with room for
+                      // the extra half.
+                      final whole = (width / (minSize + gap) - 0.5)
+                          .floor()
+                          .clamp(1, 99);
+                      final slot = width / (whole + 0.5);
+                      final size = slot - gap;
+                      return SizedBox(
+                        height: size + 28,
+                        child: ListView.separated(
+                          controller: _petsScroll,
+                          scrollDirection: Axis.horizontal,
+                          padding: const EdgeInsets.symmetric(horizontal: pad),
+                          itemCount: pets.length,
+                          separatorBuilder: (_, __) =>
+                              const SizedBox(width: gap),
+                          itemBuilder: (_, i) => PetRingAvatar(
+                            pet: pets[i],
+                            size: size,
+                            hasOverdue: overduePets.contains(pets[i].id),
+                          ),
+                        ),
+                      );
+                    }),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: AppTheme.screenGutter),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (overdue.isNotEmpty) ...[
+                            _SectionHeader(
+                              title: l10n.eventsOverdue,
+                              count: overdue.length,
+                              padding: const EdgeInsets.fromLTRB(4, 20, 4, 10),
+                            ),
+                            ...overdue.map((e) => AppEventTile(event: e)),
+                          ],
+                          if (upcoming.isNotEmpty) ...[
+                            _SectionHeader(
+                              title: l10n.eventsUpcoming,
+                              padding: const EdgeInsets.fromLTRB(4, 20, 4, 10),
+                            ),
+                            ...upcoming.map((e) => AppEventTile(event: e)),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Accent card with the three counters: overdue, today, next 7 days.
+class _TodoCard extends StatelessWidget {
+  const _TodoCard({
+    required this.overdue,
+    required this.today,
+    required this.week,
+  });
+
+  final int overdue;
+  final int today;
+  final int week;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final textTheme = Theme.of(context).textTheme;
+
+    Widget stat(int value, String label) => Expanded(
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '$value',
+                  style: textTheme.headlineSmall?.copyWith(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w800,
                   ),
-                ],
-              ),
-            );
-          }
+                ),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.labelMedium?.copyWith(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
 
-          final upcoming = upcomingAsync.valueOrNull ?? [];
-          final overdue = ref.watch(overdueEventsProvider);
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        gradient: AppTheme.gradientAccent,
+        borderRadius: BorderRadius.circular(24),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            l10n.homeTodoTitle,
+            style: textTheme.titleSmall?.copyWith(
+              color: Colors.white.withValues(alpha: 0.9),
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 14),
+          Row(
             children: [
-              if (overdue.isNotEmpty) ...[
-                _SectionHeader(
-                  icon: Icon(Icons.warning_amber_outlined, size: 18, color: Theme.of(context).colorScheme.error),
-                  title: l10n.eventsOverdue,
-                  titleColor: Theme.of(context).colorScheme.error,
-                ),
-                const SizedBox(height: 8),
-                ...overdue.map((e) => AppEventTile(event: e)),
-                const SizedBox(height: 20),
-              ],
-              if (upcoming.isNotEmpty) ...[
-                _SectionHeader(
-                  icon: Icon(Icons.event_outlined, size: 18, color: Theme.of(context).colorScheme.primary),
-                  title: l10n.eventsListTitle,
-                ),
-                const SizedBox(height: 8),
-                ...upcoming.map((e) => AppEventTile(event: e)),
-                const SizedBox(height: 20),
-              ],
-
-              _SectionHeader(
-                icon: PawSvgIcon(size: 18, color: Theme.of(context).colorScheme.primary),
-                title: l10n.petsListTitle,
-              ),
-              const SizedBox(height: 8),
-              GridView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 3,
-                  crossAxisSpacing: 6,
-                  mainAxisSpacing: 3,
-                  childAspectRatio: 0.86,
-                ),
-                itemCount: pets.length,
-                itemBuilder: (_, i) => PolaroidPetCard(pet: pets[i], iconSize: 48),
-              ),
+              stat(overdue, l10n.homeStatOverdue),
+              const SizedBox(width: 8),
+              stat(today, l10n.homeStatToday),
+              const SizedBox(width: 8),
+              stat(week, l10n.homeStatWeek),
             ],
-          );
-        },
+          ),
+        ],
       ),
     );
   }
 }
 
 class _SectionHeader extends StatelessWidget {
-  const _SectionHeader({required this.icon, required this.title, this.titleColor});
-  final Widget icon;
+  const _SectionHeader({
+    required this.title,
+    this.count,
+    this.padding = const EdgeInsets.fromLTRB(
+        AppTheme.screenGutter + 4, 20, AppTheme.screenGutter, 8),
+  });
+
   final String title;
-  final Color? titleColor;
+
+  /// Shown as a small danger badge (overdue count).
+  final int? count;
+  final EdgeInsets padding;
 
   @override
   Widget build(BuildContext context) {
-    final color = titleColor ?? Theme.of(context).colorScheme.primary;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(bottom: 2),
-          child: icon,
-        ),
-        const SizedBox(width: 8),
-        Text(
-          title,
-          style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                color: color,
-                fontWeight: FontWeight.bold,
+    final textTheme = Theme.of(context).textTheme;
+    final colors = AppColors.of(context);
+    return Padding(
+      padding: padding,
+      child: Row(
+        children: [
+          Text(
+            title,
+            style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          if (count != null) ...[
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: BoxDecoration(
+                color: colors.dangerBg,
+                borderRadius: BorderRadius.circular(10),
               ),
-        ),
-      ],
+              child: Text(
+                '$count',
+                style: textTheme.labelMedium?.copyWith(
+                  color: colors.dangerFg,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

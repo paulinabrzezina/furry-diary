@@ -2,11 +2,14 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/input_sanitizer.dart';
+import '../../../core/utils/save_with_timeout.dart';
 import '../../../l10n/app_localizations.dart';
-import '../../pets/domain/pet_model.dart';
 import '../../products/data/product_repository.dart';
 import '../../products/domain/product_entry.dart';
 import '../../products/presentation/product_autocomplete_field.dart';
@@ -18,6 +21,7 @@ import '../domain/recurrence_config.dart';
 import '../../../shared/widgets/dialog_actions.dart';
 import '../../../shared/widgets/gradient_app_bar.dart';
 import '../../../shared/widgets/gradient_button.dart';
+import '../../../shared/widgets/pet_cards.dart';
 import 'recurrence_section.dart';
 
 class EventFormScreen extends ConsumerStatefulWidget {
@@ -28,7 +32,7 @@ class EventFormScreen extends ConsumerStatefulWidget {
     this.preselectedDate,
   });
 
-  /// Przekazywane przy edycji — dane od razu dostępne, bez ładowania z Firestore.
+  /// Passed when editing – data immediately available, without loading from Firestore.
   final PetEvent? initialEvent;
   final String? preselectedPetId;
   final DateTime? preselectedDate;
@@ -63,7 +67,9 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
       return;
     }
     var status = await Permission.notification.status;
-    if (!status.isGranted) {
+    // Ask the system only when it makes sense – on permanent denial the system
+    // won't show the dialog anyway, so we go straight to settings.
+    if (!status.isGranted && !status.isPermanentlyDenied) {
       status = await Permission.notification.request();
     }
     if (!mounted) return;
@@ -71,16 +77,42 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
       setState(() => _reminderMinutes = value);
       return;
     }
-    // Uprawnienie odmówione — cofamy wybór i informujemy użytkownika.
+    // No permission – revert the reminder choice.
     setState(() => _reminderMinutes = null);
+    if (status.isPermanentlyDenied) {
+      await _promptNotificationSettings();
+    } else {
+      final l10n = AppLocalizations.of(context);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.notificationsBlocked),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  /// Notifications permanently denied – explain and offer to open the system
+  /// settings (instead of jumping abruptly to settings).
+  Future<void> _promptNotificationSettings() async {
+    if (!mounted) return;
     final l10n = AppLocalizations.of(context);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(l10n.onboardingStep2Denied),
-        behavior: SnackBarBehavior.floating,
+    final open = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.notificationsDisabledTitle),
+        content: Text(l10n.notificationsDisabledBody),
+        actions: [
+          DialogActions(
+            cancelLabel: l10n.commonCancel,
+            actionLabel: l10n.notificationsOpenSettings,
+            onCancel: () => Navigator.pop(ctx, false),
+            onAction: () => Navigator.pop(ctx, true),
+          ),
+        ],
       ),
     );
-    if (status.isPermanentlyDenied) openAppSettings();
+    if (open == true) await openAppSettings();
   }
 
   bool get _hasProduct =>
@@ -97,8 +129,50 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
     _selectedPetId = widget.preselectedPetId;
     if (widget.initialEvent != null) {
       _populateFromEvent(widget.initialEvent!);
+    } else {
+      _applyNewEventDefaults();
     }
   }
+
+  /// Sensible defaults for a new event: the next full hour (09:00 on another
+  /// day) instead of the current minute, a reminder 1 h before (reminders
+  /// are the point of the app; permission is asked on save), and the pet
+  /// used last time – "no pet" by default made accidental personal events.
+  void _applyNewEventDefaults() {
+    final now = DateTime.now();
+    final isToday = _date.year == now.year &&
+        _date.month == now.month &&
+        _date.day == now.day;
+    if (isToday) {
+      // Full hour at least an hour ahead, so the default 1 h reminder is
+      // still in the future (14:20 → 16:00, reminder 15:00). With the next
+      // full hour the reminder had already passed and never fired.
+      final next = DateTime(now.year, now.month, now.day, now.hour + 2);
+      _date = next; // may roll over to tomorrow late in the evening
+      _time = TimeOfDay(hour: next.hour, minute: 0);
+    } else {
+      _time = const TimeOfDay(hour: 9, minute: 0);
+    }
+    _reminderMinutes = 60;
+    if (_selectedPetId == null) {
+      SharedPreferences.getInstance().then((prefs) {
+        final last = prefs.getString(_lastPetPrefKey);
+        if (mounted && last != null) setState(() => _rememberedPetId = last);
+      }).catchError((_) {});
+    }
+  }
+
+  /// Pet used for the previous new event – applied only once the pet list
+  /// confirms it still exists (a deleted or left pet made saving fail).
+  String? _rememberedPetId;
+  bool _petChosenByUser = false;
+
+  /// The pet avatar row – scrolled to the selected pet once, so a pet far
+  /// right in the list isn't cut off when editing.
+  final _petRowScroll = ScrollController();
+  bool _scrolledToPet = false;
+
+  static const _lastPetPrefKey = 'last_event_pet_id';
 
   void _populateFromEvent(PetEvent event) {
     _event = event;
@@ -121,6 +195,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
     _diseaseCtrl.dispose();
     _notesCtrl.dispose();
     _productFocusNode.dispose();
+    _petRowScroll.dispose();
     super.dispose();
   }
 
@@ -133,6 +208,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
     setState(() => _showValidationError = false);
 
     setState(() => _loading = true);
+    var synced = true;
     final repo = ref.read(eventRepositoryProvider);
     final dateTime = DateTime(
       _date.year, _date.month, _date.day, _time.hour, _time.minute,
@@ -146,7 +222,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
     try {
       if (_isEditing) {
         if (_event != null) {
-          await repo.updateEvent(_event!.copyWith(
+          synced = await saveWithTimeout(repo.updateEvent(_event!.copyWith(
             title: title,
             type: _type,
             dateTime: dateTime,
@@ -156,10 +232,10 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
             product: product,
             disease: disease,
             petId: _selectedPetId,
-          ));
+          ), original: _event));
         }
       } else {
-        await repo.addEvent(
+        synced = await saveWithTimeout(repo.addEvent(
           petId: _selectedPetId,
           title: title,
           type: _type,
@@ -169,9 +245,36 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
           recurrence: _recurrence,
           product: product,
           disease: disease,
-        );
+        ));
+      }
+      if (!synced && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(l10n.commonSavedOffline),
+          behavior: SnackBarBehavior.floating,
+        ));
+      }
+      // The event has a reminder, but permission was (permanently) revoked –
+      // the reminder won't appear, so direct the user to settings.
+      if (mounted && _reminderMinutes != null) {
+        final status = await Permission.notification.status;
+        if (status.isPermanentlyDenied) await _promptNotificationSettings();
+      }
+      if (!_isEditing && _selectedPetId != null) {
+        SharedPreferences.getInstance()
+            .then((p) => p.setString(_lastPetPrefKey, _selectedPetId!))
+            .catchError((_) => false);
       }
       if (mounted) context.pop();
+    } catch (e) {
+      // Used to escape unhandled (no message) – e.g. a pet the user no
+      // longer owns, or a rules rejection.
+      debugPrint('event save failed: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(l10n.commonError),
+          behavior: SnackBarBehavior.floating,
+        ));
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -180,7 +283,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
   Future<void> _confirmDelete(
       BuildContext context, AppLocalizations l10n) async {
     if (_event == null) return;
-    // Szablon serii fixed → pokaż 3 opcje
+    // Fixed series template → show 3 options
     if (_event!.isTemplate) {
       final repo = ref.read(eventRepositoryProvider);
       await showModalBottomSheet<void>(
@@ -194,8 +297,22 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
                 title: Text(l10n.eventDeleteSeries),
                 onTap: () async {
                   Navigator.pop(ctx);
-                  await repo.deleteSeries(_event!.id);
-                  if (mounted) context.pop();
+                  final confirm = await showDialog<bool>(
+                    context: context,
+                    builder: (dCtx) => AlertDialog(
+                      title: Text(l10n.commonConfirmDelete),
+                      actions: [
+                        DialogActions(
+                          cancelLabel: l10n.commonCancel,
+                          actionLabel: l10n.commonDelete,
+                          onCancel: () => Navigator.pop(dCtx, false),
+                          onAction: () => Navigator.pop(dCtx, true),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (confirm != true || !mounted) return;
+                  await _runDelete(l10n, () => repo.deleteSeries(_event!.id));
                 },
               ),
             ],
@@ -205,7 +322,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
       return;
     }
 
-    // Zwykłe wydarzenie — standardowy dialog
+    // Regular event – standard dialog
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -221,24 +338,42 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
       ),
     );
     if (confirm == true && mounted) {
-      await ref.read(eventRepositoryProvider).deleteEvent(_event!);
+      final repo = ref.read(eventRepositoryProvider);
+      await _runDelete(l10n, () => repo.deleteEvent(_event!));
+    }
+  }
+
+  /// Deletes and leaves the form. Offline Firestore never confirms the delete
+  /// (it is applied locally), so awaiting it directly kept the screen stuck.
+  Future<void> _runDelete(
+      AppLocalizations l10n, Future<void> Function() delete) async {
+    try {
+      await saveWithTimeout(delete());
       if (mounted) context.pop();
+    } catch (e) {
+      debugPrint('event delete failed: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(l10n.commonError),
+          behavior: SnackBarBehavior.floating,
+        ));
+      }
     }
   }
 
   static bool _isSharedType(EventType t) =>
       t == EventType.medication || t == EventType.deworming;
 
-  /// Scala produkty z globalnej bazy (priorytet) z historią własnych wydarzeń.
+  /// Merges products from the global database (priority) with the user's own event history.
   Map<String, String?> _buildProductMap(
       List<PetEvent> events, EventType type, List<ProductEntry> dbProducts) {
     final map = <String, String?>{};
-    // Baza preparatów — disease z bazy ma priorytet
+    // Product database – disease from the database takes priority
     for (final p in dbProducts) {
       map[p.name] = p.disease;
     }
-    // Historia — uzupełnia produkty spoza bazy; nie nadpisuje disease z bazy.
-    // Leczenie i odrobaczanie dzielą wspólną historię.
+    // History – fills in products not in the database; doesn't overwrite disease from the database.
+    // Treatment and deworming share a common history.
     for (final e in events) {
       final typeMatch = _isSharedType(type)
           ? _isSharedType(e.type)
@@ -255,12 +390,16 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
     final l10n = AppLocalizations.of(context);
 
     final petsAsync = ref.watch(petsForFormProvider);
-    if (!_isEditing && _selectedPetId == null) {
+    if (!_isEditing && _selectedPetId == null && !_petChosenByUser) {
       petsAsync.whenData((pets) {
-        if (pets.length == 1) {
+        final remembered = pets.any((p) => p.id == _rememberedPetId)
+            ? _rememberedPetId
+            : null;
+        final pick = remembered ?? (pets.length == 1 ? pets.first.id : null);
+        if (pick != null) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted && _selectedPetId == null) {
-              setState(() => _selectedPetId = pets.first.id);
+              setState(() => _selectedPetId = pick);
             }
           });
         }
@@ -292,51 +431,90 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
         child: Form(
           key: _formKey,
           child: ListView(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.symmetric(
+                horizontal: AppTheme.screenGutter, vertical: 16),
           children: [
-            // Typ
-            DropdownButtonFormField<EventType>(
-              value: _type,
-              decoration: InputDecoration(labelText: l10n.eventFieldType),
-              items: EventType.values
-                  .map((t) => DropdownMenuItem(
-                        value: t,
-                        child: Text(t.label(l10n)),
-                      ))
-                  .toList(),
-              onChanged: (v) {
-                setState(() {
-                  _type = v!;
-                  if (!_hasProduct) _productCtrl.clear();
-                  if (!_hasDisease) _diseaseCtrl.clear();
-                });
+            // Type – coloured pills with the type icon (same look as the
+            // event tiles)
+            _FieldLabel(l10n.eventFieldType),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final t in EventType.values)
+                  _TypePill(
+                    type: t,
+                    selected: t == _type,
+                    onTap: () => setState(() {
+                      _type = t;
+                      if (!_hasProduct) _productCtrl.clear();
+                      if (!_hasDisease) _diseaseCtrl.clear();
+                    }),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 20),
+
+            // Pet – avatars in a sideways-scrolling row, "None" first
+            _FieldLabel(l10n.eventFieldPet),
+            petsAsync.when(
+              loading: () => const LinearProgressIndicator(),
+              error: (_, __) => const SizedBox(),
+              data: (pets) {
+                // A remembered pet that no longer exists selects nothing.
+                final selected = pets.any((p) => p.id == _selectedPetId)
+                    ? _selectedPetId
+                    : null;
+                void choose(String? id) => setState(() {
+                      _selectedPetId = id;
+                      // an explicit "None" must not be auto-replaced again
+                      _petChosenByUser = true;
+                    });
+                if (!_scrolledToPet && selected != null) {
+                  _scrolledToPet = true;
+                  // "None" comes first, then the pets, each
+                  // _PetChoice.extent wide. Centre the selected one (only
+                  // this row scrolls, not the form).
+                  final index = pets.indexWhere((p) => p.id == selected) + 1;
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (!_petRowScroll.hasClients) return;
+                    final pos = _petRowScroll.position;
+                    final target = index * _PetChoice.extent -
+                        (pos.viewportDimension - _PetChoice.extent) / 2;
+                    _petRowScroll
+                        .jumpTo(target.clamp(0.0, pos.maxScrollExtent));
+                  });
+                }
+                return SizedBox(
+                  height: 90,
+                  child: ListView(
+                    controller: _petRowScroll,
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      _PetChoice(
+                        label: l10n.commonNone,
+                        selected: selected == null,
+                        onTap: () => choose(null),
+                        picture: Icon(Icons.block_rounded,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant),
+                      ),
+                      for (final p in pets)
+                        _PetChoice(
+                          label: p.name,
+                          selected: selected == p.id,
+                          onTap: () => choose(p.id),
+                          picture: PetPicture(pet: p, iconSize: 26),
+                        ),
+                    ],
+                  ),
+                );
               },
             ),
             const SizedBox(height: 16),
 
-            // Zwierzę
-            petsAsync.when(
-              loading: () => const LinearProgressIndicator(),
-              error: (_, __) => const SizedBox(),
-              data: (pets) => DropdownButtonFormField<String>(
-                value: _selectedPetId,
-                decoration: InputDecoration(labelText: l10n.eventFieldPet),
-                items: [
-                  DropdownMenuItem<String>(
-                    value: null,
-                    child: Text(l10n.commonNone),
-                  ),
-                  ...pets.map((p) => DropdownMenuItem(
-                        value: p.id,
-                        child: Text(p.name),
-                      )),
-                ],
-                onChanged: (v) => setState(() => _selectedPetId = v),
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            // Tytuł (opcjonalny — fallback: nazwa typu)
+            // Title (optional – fallback: type name)
             TextFormField(
               controller: _titleCtrl,
               maxLength: 100,
@@ -344,7 +522,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
             ),
             const SizedBox(height: 16),
 
-            // Preparat (leczenie / szczepienie / odrobaczanie)
+            // Product (treatment / vaccination / deworming)
             if (_hasProduct) ...[
               ProductAutocompleteField(
                 controller: _productCtrl,
@@ -363,7 +541,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
               const SizedBox(height: 16),
             ],
 
-            // Choroba (tylko szczepienie)
+            // Disease (vaccination only)
             if (_hasDisease) ...[
               TextFormField(
                 controller: _diseaseCtrl,
@@ -373,10 +551,11 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
               const SizedBox(height: 16),
             ],
 
-            // Data
+            // Date
             _PickerField(
               label: l10n.eventFieldDate,
-              value: _date.toLocal().toString().split(' ')[0],
+              // same date format as everywhere else in the app (was ISO)
+              value: DateFormat('d.MM.yyyy').format(_date),
               icon: Icons.calendar_today_outlined,
               onTap: () async {
                 final picked = await showDatePicker(
@@ -390,7 +569,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
             ),
             const SizedBox(height: 16),
 
-            // Godzina
+            // Time
             _PickerField(
               label: l10n.eventFieldTime,
               value: _time.format(context),
@@ -402,9 +581,10 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
             ),
             const SizedBox(height: 16),
 
-            // Przypomnienie
+            // Reminder
             DropdownButtonFormField<int?>(
               value: _reminderMinutes,
+              borderRadius: BorderRadius.circular(16),
               decoration:
                   InputDecoration(labelText: l10n.eventFieldReminder),
               items: [
@@ -425,7 +605,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
             ),
             const SizedBox(height: 16),
 
-            // Notatki
+            // Notes
             TextFormField(
               controller: _notesCtrl,
               maxLines: 3,
@@ -434,8 +614,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
             ),
             const SizedBox(height: 16),
 
-            const Divider(),
-            // Powtarzanie
+            // Recurrence
             RecurrenceSection(
               value: _recurrence,
               onChanged: (v) => setState(() => _recurrence = v),
@@ -548,4 +727,156 @@ Future<TimeOfDay?> _showWheelTimePicker(
   return confirmed == true ? result : null;
 }
 
-/// Pole "Preparat" z podpowiedziami z historii.
+/// "Product" field with suggestions from history.
+
+class _FieldLabel extends StatelessWidget {
+  const _FieldLabel(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 4, bottom: 8),
+      child: Text(
+        text,
+        style: Theme.of(context)
+            .textTheme
+            .labelLarge
+            ?.copyWith(fontWeight: FontWeight.w700),
+      ),
+    );
+  }
+}
+
+/// Event-type choice: the type icon on a tint of its colour; the selected
+/// one gets a stronger tint and a border in the type colour.
+class _TypePill extends StatelessWidget {
+  const _TypePill({
+    required this.type,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final EventType type;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final base = type.color;
+    // The raw type colours are too light for text/icons on their tint.
+    final fg = isDark ? base : Color.lerp(base, Colors.black, 0.35)!;
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: Material(
+        color: selected
+            ? base.withValues(alpha: isDark ? 0.3 : 0.2)
+            : theme.colorScheme.surface,
+        shape: StadiumBorder(
+          side: BorderSide(
+            color: selected ? fg : Colors.transparent,
+            width: 1.5,
+          ),
+        ),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(10, 8, 14, 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(type.icon, size: 18, color: fg),
+                const SizedBox(width: 6),
+                Text(
+                  type.label(AppLocalizations.of(context)),
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: selected ? fg : theme.colorScheme.onSurface,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Round pet (or "None") choice with the name below; the selected one gets
+/// an accent ring.
+class _PetChoice extends StatelessWidget {
+  const _PetChoice({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    required this.picture,
+  });
+
+  /// Width of one choice including the gap after it.
+  static const extent = 80.0;
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final Widget picture;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = AppColors.of(context);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      excludeSemantics: true,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          width: 72,
+          margin: const EdgeInsets.only(right: 8),
+          child: Column(
+            children: [
+              Container(
+                width: 60,
+                height: 60,
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: selected
+                        ? theme.colorScheme.primary
+                        : colors.outlineSoft,
+                    width: selected ? 3 : 1.5,
+                  ),
+                ),
+                child: ClipOval(
+                  child: ColoredBox(
+                    color: colors.track,
+                    child: Center(child: picture),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelMedium?.copyWith(
+                  fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                  color: selected
+                      ? theme.colorScheme.primary
+                      : theme.colorScheme.onSurface,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

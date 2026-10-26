@@ -1,0 +1,228 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
+
+import '../../../core/providers/auth_provider.dart';
+import '../../../core/services/notification_service.dart';
+import '../../pets/data/pet_repository.dart';
+import '../../pets/domain/pet_model.dart';
+import '../domain/event_model.dart';
+import 'event_repository.dart';
+
+/// A local reminder that should be scheduled on this device.
+@immutable
+class ReminderSpec {
+  const ReminderSpec({
+    required this.id,
+    required this.eventId,
+    required this.title,
+    required this.body,
+    required this.at,
+  });
+
+  final int id;
+  final String eventId;
+  final String title;
+  final String body;
+  final DateTime at;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ReminderSpec &&
+      other.id == id &&
+      other.eventId == eventId &&
+      other.title == title &&
+      other.body == body &&
+      other.at == at;
+
+  @override
+  int get hashCode => Object.hash(id, eventId, title, body, at);
+}
+
+/// Notification ID for an event/template – the same formula the repository
+/// uses, so a reminder scheduled there is replaced (not duplicated) here.
+int reminderIdFor(String eventId) => eventId.hashCode & 0x7FFFFFFF;
+
+/// Computes the reminders this device should have scheduled, from the events
+/// visible to the user (own AND co-owned pets).
+///
+/// - regular events: not done, with a reminder whose moment is still ahead,
+/// - fixed-series templates: the next occurrence whose reminder is still ahead
+///   (skipping exceptions and completed dates).
+///
+/// Only the [limit] nearest reminders are returned (iOS caps pending
+/// notifications at 64); later ones get scheduled by a future sync.
+List<ReminderSpec> computeReminders({
+  required List<PetEvent> events,
+  required List<PetEvent> templates,
+  required List<Pet> pets,
+  required DateTime now,
+  int limit = 50,
+}) {
+  final petNames = {for (final p in pets) p.id: p.name};
+  final timeFormat = DateFormat.Hm();
+
+  ReminderSpec spec(PetEvent e, DateTime occurrence, DateTime at) {
+    final time = timeFormat.format(occurrence);
+    final petName = e.petId != null ? petNames[e.petId] : null;
+    return ReminderSpec(
+      id: reminderIdFor(e.id),
+      eventId: e.id,
+      title: e.title,
+      body: petName != null ? '$petName · $time' : time,
+      at: at,
+    );
+  }
+
+  final result = <ReminderSpec>[];
+
+  for (final e in events) {
+    if (e.isTemplate || e.isDone || e.reminderMinutes == null) continue;
+    final at = e.dateTime.subtract(Duration(minutes: e.reminderMinutes!));
+    if (at.isAfter(now)) result.add(spec(e, e.dateTime, at));
+  }
+
+  for (final t in templates) {
+    final rec = t.recurrence;
+    if (rec == null || t.reminderMinutes == null) continue;
+    final lead = Duration(minutes: t.reminderMinutes!);
+    // The first occurrence whose reminder moment (occurrence - lead) is after now.
+    final next = rec.nextOccurrenceFrom(
+      templateDateTime: t.dateTime,
+      from: now.add(lead).add(const Duration(microseconds: 1)),
+      exceptions: [...t.recurrenceExceptions, ...t.recurrenceCompletions],
+    );
+    if (next != null) result.add(spec(t, next, next.subtract(lead)));
+  }
+
+  result.sort((a, b) => a.at.compareTo(b.at));
+  return result.take(limit).toList();
+}
+
+/// Keeps the device's scheduled reminders in line with Firestore.
+///
+/// Reminders used to be scheduled only by the device that created/edited an
+/// event, so co-owners, a second phone or a reinstalled app never got them,
+/// and deleting a series or completing it on another device left stale ones.
+/// This reconciles on every data change instead: schedules what is missing
+/// or changed, cancels what is no longer wanted.
+class ReminderSync {
+  ReminderSync(this._notifications);
+
+  final NotificationService _notifications;
+
+  /// What this instance has scheduled (id → spec). Empty after app start, so
+  /// the first sync (re)schedules everything – fixes reminders lost to a
+  /// reinstall, an OS update or an app-data wipe.
+  final Map<int, ReminderSpec> _scheduled = {};
+
+  List<ReminderSpec>? _queued;
+  bool _clearQueued = false;
+  bool _running = false;
+
+  /// Requests a sync to [desired]. Calls are serialized; while one runs only
+  /// the latest request is kept.
+  Future<void> apply(List<ReminderSpec> desired) {
+    _queued = desired;
+    _clearQueued = false;
+    return _drain();
+  }
+
+  /// Cancels every reminder – after sign-out, so the next user of the device
+  /// doesn't get the previous account's reminders.
+  Future<void> clear() {
+    _queued = null;
+    _clearQueued = true;
+    return _drain();
+  }
+
+  Future<void> _drain() async {
+    if (_running) return;
+    _running = true;
+    try {
+      while (_queued != null || _clearQueued) {
+        if (_clearQueued) {
+          _clearQueued = false;
+          _scheduled.clear();
+          await _notifications.cancelAll();
+          continue;
+        }
+        final desired = _queued!;
+        _queued = null;
+        await _reconcile(desired);
+      }
+    } catch (e, st) {
+      debugPrint('ReminderSync failed: $e\n$st');
+    } finally {
+      _running = false;
+    }
+  }
+
+  Future<void> _reconcile(List<ReminderSpec> desired) async {
+    final wanted = {for (final r in desired) r.id: r};
+
+    // Pending reminders on the device include ones scheduled directly by the
+    // repository; anything not wanted any more is cancelled.
+    final pending = await _notifications.pendingIds();
+    for (final id in {...pending, ..._scheduled.keys}) {
+      if (!wanted.containsKey(id)) {
+        await _notifications.cancelNotification(id);
+        _scheduled.remove(id);
+      }
+    }
+
+    final now = DateTime.now();
+    for (final r in desired) {
+      if (_scheduled[r.id] == r && pending.contains(r.id)) continue;
+      // `at` was computed when the request was made; it may have passed
+      // since (the plugin throws for past dates).
+      if (!r.at.isAfter(now)) continue;
+      // One failure must not abort the rest of the batch.
+      try {
+        await _notifications.scheduleEventReminder(
+          id: r.id,
+          title: r.title,
+          body: r.body,
+          scheduledAt: r.at,
+          payload: '/events/${r.eventId}',
+          promptForPermission: false,
+        );
+        _scheduled[r.id] = r;
+      } catch (e) {
+        debugPrint('ReminderSync: scheduling ${r.id} failed: $e');
+      }
+    }
+  }
+}
+
+final reminderSyncServiceProvider = Provider<ReminderSync>(
+  (ref) => ReminderSync(ref.watch(notificationServiceProvider)),
+);
+
+/// Drives [ReminderSync] from the event streams. Keep it alive by listening to
+/// it once at the app root.
+final reminderSyncProvider = Provider<void>((ref) {
+  final sync = ref.watch(reminderSyncServiceProvider);
+  final auth = ref.watch(authUserProvider);
+  if (auth.isLoading) return;
+  if (auth.valueOrNull == null) {
+    sync.clear();
+    return;
+  }
+
+  final templates = ref.watch(eventTemplatesStreamProvider);
+  final events = ref.watch(recentVisibleEventsProvider);
+  // Wait for fresh, successful data. Syncing against an empty "still loading"
+  // list would cancel every reminder; and after an account switch the
+  // providers are loading/erroring while still carrying the PREVIOUS user's
+  // data (hasValue == true), which must not be scheduled for the new user.
+  bool ready(AsyncValue<Object?> v) => v.hasValue && !v.isLoading && !v.hasError;
+  if (!ready(templates) || !ready(events)) return;
+
+  sync.apply(computeReminders(
+    events: events.value!,
+    templates: templates.value!,
+    pets: ref.watch(petsStreamProvider).valueOrNull ?? const [],
+    now: DateTime.now(),
+  ));
+});

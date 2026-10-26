@@ -15,8 +15,12 @@ WeightRepository weightRepository(WeightRepositoryRef ref) =>
     WeightRepository();
 
 class WeightRepository implements IWeightRepository {
-  final _firestore = FirebaseFirestore.instance;
-  final _auth = FirebaseAuth.instance;
+  WeightRepository({FirebaseFirestore? firestore, FirebaseAuth? auth})
+      : _firestore = firestore ?? FirebaseFirestore.instance,
+        _auth = auth ?? FirebaseAuth.instance;
+
+  final FirebaseFirestore _firestore;
+  final FirebaseAuth _auth;
   final _uuid = const Uuid();
 
   String get _userId {
@@ -25,12 +29,14 @@ class WeightRepository implements IWeightRepository {
     return uid;
   }
 
+  /// Shared, top-level weights collection. Access is enforced by the rules via
+  /// the pet document (ownerIds), so co-owners can see and edit the entries.
   CollectionReference<Map<String, dynamic>> get _collection =>
-      _firestore
-          .collection(AppConstants.usersCollection)
-          .doc(_userId)
-          .collection(AppConstants.weightsCollection);
+      _firestore.collection(AppConstants.weightsCollection);
 
+  /// Measurements for a pet – a query by petId returns the entries of all
+  /// co-owners (the rules allow read access to every owner).
+  @override
   Stream<List<WeightEntry>> watchWeightsForPet(String petId) => _collection
       .where('petId', isEqualTo: petId)
       .snapshots()
@@ -40,6 +46,7 @@ class WeightRepository implements IWeightRepository {
         return list;
       });
 
+  @override
   Future<void> addWeight({
     required String petId,
     required double weight,
@@ -53,10 +60,28 @@ class WeightRepository implements IWeightRepository {
       weight: weight,
       date: date,
       note: note,
+      userId: _userId,
     );
     await _collection.doc(id).set(entry.toFirestore());
   }
 
+  /// Edits a measurement's value, date and note (petId/author stay – the
+  /// rules require them unchanged).
+  @override
+  Future<void> updateWeight({
+    required String id,
+    required double weight,
+    required DateTime date,
+    String? note,
+  }) async {
+    await _collection.doc(id).update({
+      'weight': weight,
+      'date': Timestamp.fromDate(date),
+      'note': note,
+    });
+  }
+
+  @override
   Future<void> deleteWeight(String id) async {
     await _collection.doc(id).delete();
   }

@@ -27,7 +27,7 @@ void main() {
       await tester.pumpWidget(buildVerify());
       await tester.pumpAndSettle();
 
-      expect(find.text("I've confirmed — continue"), findsOneWidget);
+      expect(find.text("I've confirmed – continue"), findsOneWidget);
       expect(find.text('Resend e-mail'), findsOneWidget);
       expect(find.text('Use a different account'), findsOneWidget);
     });
@@ -61,7 +61,7 @@ void main() {
       await tester.pumpWidget(buildVerify());
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text("I've confirmed — continue"));
+      await tester.tap(find.text("I've confirmed – continue"));
       await tester.pumpAndSettle();
 
       expect(find.text('Your e-mail has not been confirmed yet.'), findsOneWidget);
@@ -73,7 +73,7 @@ void main() {
       await tester.pumpWidget(buildVerify());
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text("I've confirmed — continue"));
+      await tester.tap(find.text("I've confirmed – continue"));
       await tester.pumpAndSettle();
 
       expect(find.text('home'), findsOneWidget);

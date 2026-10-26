@@ -32,13 +32,13 @@ enum EventType {
       };
 
   Color get color => switch (this) {
-        EventType.vet        => const Color(0xFF3D9B8F), // morski/teal
-        EventType.medication => const Color(0xFFE8953C), // oranż
-        EventType.vaccination => const Color(0xFF6BAE75), // zielony
-        EventType.procedure  => const Color(0xFF9274C8), // fiolet
-        EventType.deworming  => const Color(0xFFD4A843), // bursztyn
-        EventType.grooming   => const Color(0xFFCE6E8E), // różowy
-        EventType.other      => const Color(0xFF96A8B8), // szary
+        EventType.vet        => const Color(0xFF3D9B8F), // teal
+        EventType.medication => const Color(0xFFE8953C), // orange
+        EventType.vaccination => const Color(0xFF6BAE75), // green
+        EventType.procedure  => const Color(0xFF9274C8), // purple
+        EventType.deworming  => const Color(0xFFD4A843), // amber
+        EventType.grooming   => const Color(0xFFCE6E8E), // pink
+        EventType.other      => const Color(0xFF96A8B8), // gray
       };
 
   static EventType fromString(String value) =>

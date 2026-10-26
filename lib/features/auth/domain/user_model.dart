@@ -33,11 +33,31 @@ class AppUser extends Equatable {
 
   Map<String, dynamic> toFirestore() => {
         'email': email,
-        if (displayName != null) 'displayName': displayName,
+        'displayName': displayName,
         'role': role.name,
-        'createdAt': createdAt != null ? Timestamp.fromDate(createdAt!) : FieldValue.serverTimestamp(),
+        'createdAt': createdAt != null
+            ? Timestamp.fromDate(createdAt!)
+            : FieldValue.serverTimestamp(),
       };
+
+  AppUser copyWith({
+    String? email,
+    Object? displayName = _sentinel,
+    UserRole? role,
+    DateTime? createdAt,
+  }) =>
+      AppUser(
+        id: id,
+        email: email ?? this.email,
+        displayName:
+            displayName == _sentinel ? this.displayName : displayName as String?,
+        role: role ?? this.role,
+        createdAt: createdAt ?? this.createdAt,
+      );
 
   @override
   List<Object?> get props => [id, email, displayName, role, createdAt];
 }
+
+// Sentinel to distinguish null from "don't change" in copyWith
+const _sentinel = Object();

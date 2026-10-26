@@ -15,10 +15,10 @@ class ProductEntry extends Equatable {
   final String id;
   final String name;
 
-  /// Typ zdarzenia, do którego należy preparat (medication / vaccination / deworming).
+  /// The event type the product belongs to (medication / vaccination / deworming).
   final EventType type;
 
-  /// Choroba powiązana z preparatem — głównie dla szczepionek.
+  /// Disease associated with the product – mainly for vaccines.
   final String? disease;
   final DateTime? createdAt;
 

@@ -3,14 +3,20 @@ import 'event_type.dart';
 import 'recurrence_config.dart';
 
 abstract class IEventRepository {
+  /// Window of recent visible events (own + co-owners') – feeds the
+  /// home screen; time-limited so as not to load the entire history.
+  Stream<List<PetEvent>> watchRecentVisible({Duration window});
+
+  /// Series templates visible to the user (a separate, full query).
   Stream<List<PetEvent>> watchTemplates();
-  Stream<List<PetEvent>> watchEventsForPet(String petId);
-  Stream<List<PetEvent>> watchUpcomingEvents();
+
+  /// Regular events for a given month (calendar, any month).
   Stream<List<PetEvent>> watchEventsForMonth(int year, int month);
-  Stream<List<PetEvent>> watchEventsForDay(DateTime day);
-  Stream<List<PetEvent>> watchRecentEvents({int limit});
+
+  /// All events of a single pet (full history, detail screen).
+  Stream<List<PetEvent>> watchEventsForPet(String petId);
+
   Stream<PetEvent?> watchEvent(String id);
-  Stream<List<PetEvent>> watchAllUserEvents();
 
   Future<PetEvent> addEvent({
     String? petId,
@@ -24,8 +30,14 @@ abstract class IEventRepository {
     String? disease,
   });
 
-  Future<void> updateEvent(PetEvent event);
-  Future<void> markAsDone(PetEvent event);
+  /// [original] – the event as the form loaded it; only fields changed
+  /// since then are written (concurrent edits by co-owners survive).
+  Future<void> updateEvent(PetEvent event, {PetEvent? original});
+  /// [doneAt] – when it was actually done (default: now).
+  Future<void> markAsDone(PetEvent event, {DateTime? doneAt});
+
+  /// Changes when a done event was actually done.
+  Future<void> setDoneAt(PetEvent event, DateTime doneAt);
   Future<void> markAsUndone(PetEvent event);
   Future<void> deleteOccurrence(PetEvent virtualEvent);
   Future<void> deleteSeries(String templateId);

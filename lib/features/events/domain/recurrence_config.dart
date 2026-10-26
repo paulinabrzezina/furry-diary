@@ -4,8 +4,8 @@ import 'package:equatable/equatable.dart';
 import '../../../l10n/app_localizations.dart';
 
 enum RecurrenceType {
-  fixed,     // kolejne od pierwotnej daty wydarzenia
-  afterDone, // kolejne od momentu oznaczenia jako wykonane
+  fixed,     // next from the original event date
+  afterDone, // next from the moment it's marked as done
 }
 
 enum RecurrenceUnit {
@@ -38,29 +38,128 @@ class RecurrenceConfig extends Equatable {
 
   final RecurrenceType type;
   final int interval;
+
+  /// Interval used for date math – never below 1. A stored 0 (older app
+  /// versions accepted it) would otherwise loop forever or divide by zero.
+  int get _step => interval < 1 ? 1 : interval;
   final RecurrenceUnit unit;
 
-  /// Opcjonalna data końcowa serii (null = bez końca).
+  /// Optional series end date (null = no end).
+  ///
+  /// A value at local midnight (what the date picker produces) means "up to
+  /// and including that whole day". Any other value is an exact cut-off –
+  /// `deleteSeriesFromDate` stores the moment just before the first removed
+  /// occurrence, so an hourly series keeps the doses earlier that day.
   final DateTime? endDate;
 
-  /// Klucz daty w formacie YYYY-MM-DD — używany do wyjątków i ukończeń.
+  /// Date key in YYYY-MM-DD format – used for exceptions and completions.
   static String isoDateKey(DateTime date) =>
       '${date.year}-${date.month.toString().padLeft(2, '0')}-'
       '${date.day.toString().padLeft(2, '0')}';
 
-  /// Oblicza następną datę na podstawie bazy.
-  DateTime nextDate(DateTime base) => switch (unit) {
-        RecurrenceUnit.hours => base.add(Duration(hours: interval)),
-        RecurrenceUnit.days => base.add(Duration(days: interval)),
-        RecurrenceUnit.weeks => base.add(Duration(days: interval * 7)),
-        RecurrenceUnit.months => DateTime(
-            base.year, base.month + interval, base.day, base.hour, base.minute),
-        RecurrenceUnit.years => DateTime(
-            base.year + interval, base.month, base.day, base.hour, base.minute),
+  /// Key identifying ONE occurrence in `recurrenceCompletions` /
+  /// `recurrenceExceptions`. Day-based series use the date; hourly series need
+  /// the time too – with a date-only key, ticking off the 08:00 dose of an
+  /// "every 8 h" series also ticked off 16:00 and 00:00.
+  String occurrenceKey(DateTime dt) => unit == RecurrenceUnit.hours
+      ? '${isoDateKey(dt)}T${dt.hour.toString().padLeft(2, '0')}:'
+          '${dt.minute.toString().padLeft(2, '0')}'
+      : isoDateKey(dt);
+
+  /// The occurrence moment an [occurrenceKey] stands for: the exact time for
+  /// an hourly key, the template's time of day for a date-only key. Null for
+  /// a malformed key.
+  static DateTime? dateTimeFromKey(String key, DateTime templateDateTime) {
+    final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?$')
+        .firstMatch(key);
+    if (m == null) return null;
+    int g(int i) => int.parse(m.group(i)!);
+    return m.group(4) != null
+        ? DateTime(g(1), g(2), g(3), g(4), g(5))
+        : DateTime(g(1), g(2), g(3), templateDateTime.hour,
+            templateDateTime.minute);
+  }
+
+  /// When the occurrence at [dt] was done, from a template's
+  /// `recurrenceDoneAt` (legacy whole-day keys of hourly series included).
+  DateTime? doneAtFor(Map<String, DateTime> doneAt, DateTime dt) =>
+      doneAt[occurrenceKey(dt)] ?? doneAt[isoDateKey(dt)];
+
+  /// Whether [keys] marks the occurrence at [dt]. For hourly series a legacy
+  /// date-only key (written by older versions) still matches the whole day.
+  bool keyListContains(List<String> keys, DateTime dt) =>
+      keys.contains(occurrenceKey(dt)) ||
+      (unit == RecurrenceUnit.hours && keys.contains(isoDateKey(dt)));
+
+  /// Exclusive upper bound derived from [endDate] (see its doc), or null.
+  DateTime? get _endExclusive {
+    final e = endDate;
+    if (e == null) return null;
+    final isMidnight = e.hour == 0 && e.minute == 0 && e.second == 0 &&
+        e.millisecond == 0 && e.microsecond == 0;
+    return isMidnight
+        ? DateTime(e.year, e.month, e.day + 1)
+        : e.add(const Duration(microseconds: 1));
+  }
+
+  /// Whether [dt] is past the end of the series.
+  bool isAfterEnd(DateTime dt) {
+    final end = _endExclusive;
+    return end != null && !dt.isBefore(end);
+  }
+
+  /// Day-of-month clamped to the target month's length (31 Jan + 1 month →
+  /// 28/29 Feb, not 3 Mar).
+  static DateTime _clampedDate(
+      int year, int month, int day, int hour, int minute) {
+    final lastDay = DateTime(year, month + 1, 0).day;
+    return DateTime(year, month, day > lastDay ? lastDay : day, hour, minute);
+  }
+
+  /// The n-th occurrence (n = 0 is the template itself), always computed from
+  /// the template – never step by step, so nothing drifts:
+  /// - days/weeks use calendar days, keeping the wall-clock time across DST
+  ///   (`Duration(days: 1)` is 24 h and moved an 08:00 dose to 07:00/09:00),
+  /// - months/years clamp the day to the month length.
+  /// Hours are real elapsed time (a dose every 8 h stays 8 h apart).
+  DateTime _nth(DateTime t, int n) => switch (unit) {
+        RecurrenceUnit.hours => t.add(Duration(hours: _step * n)),
+        RecurrenceUnit.days =>
+          DateTime(t.year, t.month, t.day + _step * n, t.hour, t.minute),
+        RecurrenceUnit.weeks =>
+          DateTime(t.year, t.month, t.day + 7 * _step * n, t.hour, t.minute),
+        RecurrenceUnit.months =>
+          _clampedDate(t.year, t.month + _step * n, t.day, t.hour, t.minute),
+        RecurrenceUnit.years =>
+          _clampedDate(t.year + _step * n, t.month, t.day, t.hour, t.minute),
       };
 
-  /// Generuje wirtualne daty wystąpień w przedziale [from, to].
-  /// Pomija daty z listy [exceptions] (format YYYY-MM-DD).
+  /// Computes the next date based on the base date (used by afterDone series:
+  /// the next occurrence counts from the moment the previous one was done).
+  DateTime nextDate(DateTime base) => _nth(base, 1);
+
+  /// A step index n with `_nth(t, n)` at or slightly before [from] – a cheap
+  /// estimate so long-running series don't iterate from their first date.
+  int _estimateIndex(DateTime t, DateTime from) {
+    if (!from.isAfter(t)) return 0;
+    final int units = switch (unit) {
+      RecurrenceUnit.hours => from.difference(t).inHours ~/ _step,
+      RecurrenceUnit.days => _calendarDays(t, from) ~/ _step,
+      RecurrenceUnit.weeks => _calendarDays(t, from) ~/ (7 * _step),
+      RecurrenceUnit.months =>
+        ((from.year - t.year) * 12 + from.month - t.month) ~/ _step,
+      RecurrenceUnit.years => (from.year - t.year) ~/ _step,
+    };
+    return units > 0 ? units - 1 : 0;
+  }
+
+  static int _calendarDays(DateTime a, DateTime b) =>
+      DateTime.utc(b.year, b.month, b.day)
+          .difference(DateTime.utc(a.year, a.month, a.day))
+          .inDays;
+
+  /// Generates virtual occurrence dates in the range [from, to].
+  /// Skips occurrences listed in [exceptions] (see [occurrenceKey]).
   List<DateTime> generateOccurrencesForRange({
     required DateTime templateDateTime,
     required DateTime from,
@@ -68,90 +167,63 @@ class RecurrenceConfig extends Equatable {
     List<String> exceptions = const [],
   }) {
     final result = <DateTime>[];
-    var current = templateDateTime;
-
-    // Optymalizacja: dla stałych jednostek czasu matematycznie wyznaczamy
-    // pierwszy krok >= from bez iterowania od początku serii.
-    // Months/years mają nieregularne długości — muszą iterować.
-    if (current.isBefore(from)) {
-      if (unit == RecurrenceUnit.hours ||
-          unit == RecurrenceUnit.days ||
-          unit == RecurrenceUnit.weeks) {
-        final stepSeconds = switch (unit) {
-          RecurrenceUnit.hours => interval * 3600,
-          RecurrenceUnit.days => interval * 86400,
-          RecurrenceUnit.weeks => interval * 7 * 86400,
-          _ => throw StateError('unreachable'),
-        };
-        final diff = from.difference(current).inSeconds;
-        final steps = diff ~/ stepSeconds;
-        current = current.add(Duration(seconds: steps * stepSeconds));
-        // Korekta: możemy być o jeden krok za wcześnie (rounding down)
-        if (current.isBefore(from)) {
-          current = current.add(Duration(seconds: stepSeconds));
-        }
-      } else {
-        // months / years: iteruj krok po kroku
-        while (current.isBefore(from)) {
-          current = nextDate(current);
-          if (endDate != null && current.isAfter(endDate!)) return result;
-        }
-      }
+    var n = _estimateIndex(templateDateTime, from);
+    var current = _nth(templateDateTime, n);
+    while (current.isBefore(from)) {
+      current = _nth(templateDateTime, ++n);
     }
 
-    // Zbierz wystąpienia w zakresie
-    while (!current.isAfter(to)) {
-      if (endDate != null && current.isAfter(endDate!)) break;
-      if (!exceptions.contains(isoDateKey(current))) {
-        result.add(current);
-      }
-      current = nextDate(current);
+    while (!current.isAfter(to) && !isAfterEnd(current)) {
+      if (!keyListContains(exceptions, current)) result.add(current);
+      current = _nth(templateDateTime, ++n);
     }
-
     return result;
   }
 
-  /// Czytelny opis reguły powtarzania, np. "Co 1 dni • do 19.04.2027".
+  /// Human-readable description of the recurrence rule, e.g. "Daily • until 19.04.2027".
   String describe(AppLocalizations l10n) {
-    final isPl = l10n.localeName == 'pl';
-    final everyWord = isPl ? 'Co' : 'Every';
-    final untilWord = isPl ? 'do' : 'until';
-    final unitStr = unit.label(l10n);
-
-    String result;
-    if (type == RecurrenceType.afterDone) {
-      result = '${l10n.recurrenceAfterDone}: $everyWord $interval $unitStr';
-    } else {
-      result = '$everyWord $interval $unitStr';
-    }
+    final every = switch (unit) {
+      RecurrenceUnit.hours => l10n.recurrenceEveryHours(interval),
+      RecurrenceUnit.days => l10n.recurrenceEveryDays(interval),
+      RecurrenceUnit.weeks => l10n.recurrenceEveryWeeks(interval),
+      RecurrenceUnit.months => l10n.recurrenceEveryMonths(interval),
+      RecurrenceUnit.years => l10n.recurrenceEveryYears(interval),
+    };
+    var result = type == RecurrenceType.afterDone
+        ? '${l10n.recurrenceAfterDone}: $every'
+        : every;
 
     if (endDate != null) {
       final d = endDate!;
       final dateStr =
           '${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')}.${d.year}';
-      result = '$result  •  $untilWord $dateStr';
+      result = '$result  •  ${l10n.recurrenceUntilDate(dateStr)}';
     }
 
     return result;
   }
 
-  /// Najbliższe wystąpienie serii >= [from], z pominięciem wyjątków.
-  /// Zwraca null gdy seria skończyła się przed [from].
+  /// The nearest series occurrence >= [from], skipping exceptions.
+  /// Returns null when the series ended before [from].
   DateTime? nextOccurrenceFrom({
     required DateTime templateDateTime,
     required DateTime from,
     List<String> exceptions = const [],
   }) {
     final periodDays = switch (unit) {
-      RecurrenceUnit.hours => (interval / 24).ceil() + 1,
-      RecurrenceUnit.days => interval + 1,
-      RecurrenceUnit.weeks => interval * 7 + 7,
-      RecurrenceUnit.months => interval * 32 + 32,
-      RecurrenceUnit.years => interval * 366 + 366,
+      RecurrenceUnit.hours => (_step / 24).ceil() + 1,
+      RecurrenceUnit.days => _step + 1,
+      RecurrenceUnit.weeks => _step * 7 + 7,
+      RecurrenceUnit.months => _step * 32 + 32,
+      RecurrenceUnit.years => _step * 366 + 366,
     };
-    final to = (endDate != null && endDate!.isBefore(from.add(Duration(days: periodDays * 10))))
-        ? endDate!
-        : from.add(Duration(days: periodDays * 10));
+    // The search window starts at the later of [from] and the series start –
+    // a series beginning weeks from now used to fall outside it (null). No
+    // cap at endDate: a picker end date (midnight) includes that whole day,
+    // and generateOccurrencesForRange already stops at [isAfterEnd].
+    final windowStart =
+        templateDateTime.isAfter(from) ? templateDateTime : from;
+    final to = windowStart.add(Duration(days: periodDays * 10));
     final dates = generateOccurrencesForRange(
       templateDateTime: templateDateTime,
       from: from,
@@ -183,97 +255,80 @@ class RecurrenceConfig extends Equatable {
   List<Object?> get props => [type, interval, unit, endDate];
 }
 
-/// Gotowe presety widoczne jako chipy w formularzu.
+/// Ready-made presets shown as chips in the form.
 class RecurrencePreset {
-  const RecurrencePreset({
-    required this.labelPl,
-    required this.labelEn,
-    required this.config,
-  });
+  const RecurrencePreset({required this.config});
 
-  final String labelPl;
-  final String labelEn;
   final RecurrenceConfig config;
 
-  String label(AppLocalizations l10n) =>
-      l10n.localeName == 'pl' ? labelPl : labelEn;
+  /// Chip label, e.g. "8 hrs (3×/day)" or "2 weeks" – from the ARB files.
+  String label(AppLocalizations l10n) {
+    final n = config.interval;
+    return switch (config.unit) {
+      RecurrenceUnit.hours => l10n.recurrencePresetHours(n, 24 ~/ n),
+      RecurrenceUnit.days => l10n.recurrencePresetDays(n),
+      RecurrenceUnit.weeks => l10n.recurrencePresetWeeks(n),
+      RecurrenceUnit.months => l10n.recurrencePresetMonths(n),
+      RecurrenceUnit.years => l10n.recurrencePresetYears(n),
+    };
+  }
 
   static const List<RecurrencePreset> all = [
     RecurrencePreset(
-      labelPl: '8 godz.\n(3×/dzień)',
-      labelEn: '8 hrs\n(3×/day)',
       config: RecurrenceConfig(
           type: RecurrenceType.fixed,
           interval: 8,
           unit: RecurrenceUnit.hours),
     ),
     RecurrencePreset(
-      labelPl: '12 godz.\n(2×/dzień)',
-      labelEn: '12 hrs\n(2×/day)',
       config: RecurrenceConfig(
           type: RecurrenceType.fixed,
           interval: 12,
           unit: RecurrenceUnit.hours),
     ),
     RecurrencePreset(
-      labelPl: '1 dzień',
-      labelEn: '1 day',
       config: RecurrenceConfig(
           type: RecurrenceType.fixed,
           interval: 1,
           unit: RecurrenceUnit.days),
     ),
     RecurrencePreset(
-      labelPl: '1 tydzień',
-      labelEn: '1 week',
       config: RecurrenceConfig(
           type: RecurrenceType.fixed,
           interval: 1,
           unit: RecurrenceUnit.weeks),
     ),
     RecurrencePreset(
-      labelPl: '2 tygodnie',
-      labelEn: '2 weeks',
       config: RecurrenceConfig(
           type: RecurrenceType.fixed,
           interval: 2,
           unit: RecurrenceUnit.weeks),
     ),
     RecurrencePreset(
-      labelPl: '1 miesiąc',
-      labelEn: '1 month',
       config: RecurrenceConfig(
           type: RecurrenceType.fixed,
           interval: 1,
           unit: RecurrenceUnit.months),
     ),
     RecurrencePreset(
-      labelPl: '3 miesiące',
-      labelEn: '3 months',
       config: RecurrenceConfig(
           type: RecurrenceType.fixed,
           interval: 3,
           unit: RecurrenceUnit.months),
     ),
     RecurrencePreset(
-      labelPl: '6 miesięcy',
-      labelEn: '6 months',
       config: RecurrenceConfig(
           type: RecurrenceType.fixed,
           interval: 6,
           unit: RecurrenceUnit.months),
     ),
     RecurrencePreset(
-      labelPl: '1 rok',
-      labelEn: '1 year',
       config: RecurrenceConfig(
           type: RecurrenceType.fixed,
           interval: 1,
           unit: RecurrenceUnit.years),
     ),
     RecurrencePreset(
-      labelPl: '3 lata',
-      labelEn: '3 years',
       config: RecurrenceConfig(
           type: RecurrenceType.fixed,
           interval: 3,

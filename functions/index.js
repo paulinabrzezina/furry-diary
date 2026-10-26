@@ -1,0 +1,463 @@
+/**
+ * Cloud Functions for FurryDiary – push notifications (FCM).
+ *
+ * Send a notification to the other user when:
+ *  - a pet is shared with them (they appear in the pet's `invitedIds`),
+ *  - an event is added to a shared pet (every co-owner except the author).
+ *
+ * Device tokens are kept in the `fcmTokens` array on the user document.
+ * The Admin SDK bypasses security rules, so the function can read any user's
+ * tokens. Stale tokens are removed after a failed send.
+ */
+
+const {setGlobalOptions} = require("firebase-functions/v2");
+const {onDocumentCreated, onDocumentDeleted, onDocumentUpdated} =
+  require("firebase-functions/v2/firestore");
+const {onCall, HttpsError} = require("firebase-functions/v2/https");
+const {initializeApp} = require("firebase-admin/app");
+const {getAuth} = require("firebase-admin/auth");
+const {getFirestore, FieldValue} = require("firebase-admin/firestore");
+const {getMessaging} = require("firebase-admin/messaging");
+const {getStorage} = require("firebase-admin/storage");
+const {
+  newlyInvited,
+  eventRecipients,
+  normLocale,
+  inviteMessage,
+  eventMessage,
+  inviteDecision,
+  ownersChanged,
+  sameMembers,
+  replacedPhotoPath,
+  inviteQuota,
+  isRecentLogin,
+  storagePathFromUrl,
+  invitesSentBy,
+} = require("./logic");
+
+// Region matching the Firestore location (eur3) – minimizes latency and egress
+// cost: the function and its database reads do not cross the Atlantic.
+setGlobalOptions({region: "europe-west1"});
+
+initializeApp();
+const db = getFirestore();
+
+// Android notification channel. MUST match:
+//  - AppConstants.notificationChannelId (Dart, lib/core/constants/app_constants.dart)
+//  - meta-data default_notification_channel_id in AndroidManifest.xml
+const NOTIFICATION_CHANNEL_ID = "furry_diary_channel";
+
+/**
+ * Trigger idempotency (at-least-once delivery → possible retries).
+ * Atomically "claims" an event by its unique id: `create()` on the marker
+ * succeeds only once; a retry of the same event gets ALREADY_EXISTS and is
+ * skipped, so the notification is not sent twice.
+ * @param {string} eventId unique event id (event.id)
+ * @return {Promise<boolean>} true if this is a duplicate (already handled) → skip
+ */
+async function alreadyHandled(eventId) {
+  if (!eventId) return false;
+  try {
+    await db.collection("_pushDedup").doc(eventId).create({
+      createdAt: FieldValue.serverTimestamp(),
+      // Marker expires after 7 days (if a TTL policy is enabled on expireAt).
+      expireAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    });
+    return false;
+  } catch (e) {
+    if (e.code === 6) return true; // 6 = ALREADY_EXISTS (gRPC)
+    throw e;
+  }
+}
+
+/**
+ * Sends a notification to the given users, localizing the content by each
+ * recipient's `locale` field (tokens grouped by language). All values in `data`
+ * must be strings (an FCM requirement). Stale tokens are cleaned up.
+ * @param {string[]} uids recipients
+ * @param {(locale: string) => {title: string, body: string}} messageFor
+ *   function returning the notification content for a given language
+ * @param {Object<string,string>} data payload for in-app navigation
+ */
+async function sendToUsers(uids, messageFor, data) {
+  const tokensByUser = {};
+  const tokensByLocale = {}; // locale -> [token]
+  for (const uid of uids) {
+    const snap = await db.collection("users").doc(uid).get();
+    const tokens = snap.get("fcmTokens") || [];
+    const locale = normLocale(snap.get("locale"));
+    tokensByUser[uid] = tokens;
+    (tokensByLocale[locale] = tokensByLocale[locale] || []).push(...tokens);
+  }
+
+  const invalid = [];
+  for (const [locale, tokens] of Object.entries(tokensByLocale)) {
+    const unique = [...new Set(tokens)];
+    if (unique.length === 0) continue;
+
+    const res = await getMessaging().sendEachForMulticast({
+      tokens: unique,
+      notification: messageFor(locale),
+      data,
+      android: {
+        priority: "high",
+        notification: {channelId: NOTIFICATION_CHANNEL_ID},
+      },
+    });
+
+    res.responses.forEach((r, i) => {
+      if (!r.success) {
+        const code = r.error && r.error.code;
+        if (code === "messaging/registration-token-not-registered" ||
+            code === "messaging/invalid-registration-token" ||
+            code === "messaging/invalid-argument") {
+          invalid.push(unique[i]);
+        }
+      }
+    });
+  }
+  if (invalid.length === 0) return;
+
+  for (const uid of uids) {
+    const bad = (tokensByUser[uid] || []).filter((t) => invalid.includes(t));
+    if (bad.length > 0) {
+      await db.collection("users").doc(uid).update({
+        fcmTokens: FieldValue.arrayRemove(...bad),
+      });
+    }
+  }
+}
+
+/** Co-care invitation – a new UID in the pet's `invitedIds`. */
+exports.onPetInvite = onDocumentUpdated("pets/{petId}", async (event) => {
+  const before = event.data.before.data() || {};
+  const after = event.data.after.data() || {};
+  const added = newlyInvited(before, after);
+  if (added.length === 0) return;
+  if (await alreadyHandled(event.id)) return;
+
+  await sendToUsers(
+    added,
+    (locale) => inviteMessage(locale, after.name),
+    {
+      type: "invite",
+      petId: event.params.petId,
+    },
+  );
+});
+
+/**
+ * Co-care invitation by e-mail (callable). The e-mail → uid lookup must run
+ * here: security rules don't let a regular user query other users' profiles,
+ * so the old client-side lookup failed for everyone except admins.
+ *
+ * Responds `{ok: true}` both when the invite was added and when nothing was
+ * done (unknown e-mail, already owner/invited) – no account enumeration.
+ * The push itself is sent by `onPetInvite` when `invitedIds` changes.
+ */
+exports.invitePetCoOwner = onCall(async (request) => {
+  const uid = request.auth && request.auth.uid;
+  if (!uid) throw new HttpsError("unauthenticated", "Sign-in required.");
+  // The inviter's e-mail is shown to the invitee ("x@y.pl invited you") – it
+  // must be one the inviter proved to own. The app's verification gate is
+  // client-side only; anyone could call this function directly.
+  if (request.auth.token.email_verified !== true) {
+    throw new HttpsError("failed-precondition", "email-not-verified");
+  }
+
+  const petId = request.data && request.data.petId;
+  const email = String((request.data && request.data.email) || "")
+      .trim().toLowerCase();
+  if (typeof petId !== "string" || !petId || !email.includes("@")) {
+    throw new HttpsError("invalid-argument", "petId and email are required.");
+  }
+
+  // Rate limit per caller (server-only collection, rules deny all access).
+  const quotaRef = db.collection("_inviteQuota").doc(uid);
+  const allowed = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(quotaRef);
+    const {allowed, next} =
+      inviteQuota(snap.exists ? snap.data() : undefined, Date.now());
+    if (allowed) tx.set(quotaRef, next);
+    return allowed;
+  });
+  if (!allowed) {
+    throw new HttpsError("resource-exhausted", "too-many-invites");
+  }
+
+  const petRef = db.collection("pets").doc(petId);
+  // Look up in Firebase Auth, NOT the `email` field of /users – that field is
+  // client-writable, so an attacker could set it to the victim's address and
+  // receive the victim's invitation. Auth e-mails are unique and owned; an
+  // unverified address is treated as unknown.
+  let targetUid = null;
+  try {
+    const user = await getAuth().getUserByEmail(email);
+    if (user.emailVerified) targetUid = user.uid;
+  } catch (e) {
+    if (e.code !== "auth/user-not-found") throw e;
+  }
+
+  // Transaction: the decision and the write see the same pet state.
+  await db.runTransaction(async (tx) => {
+    const pet = await tx.get(petRef);
+    const decision =
+      inviteDecision(pet.exists ? pet.data() : null, uid, targetUid);
+    if (decision === "denied") {
+      throw new HttpsError("permission-denied", "Not an owner of this pet.");
+    }
+    if (decision === "invite") {
+      tx.update(petRef, {
+        invitedIds: FieldValue.arrayUnion(targetUid),
+        // Shown to the invitee ("x@y.pl invited you…"); server-only field.
+        [`inviters.${targetUid}`]: (request.auth.token.email || "").toLowerCase(),
+      });
+    }
+  });
+  return {ok: true};
+});
+
+/**
+ * Keeps `events.viewerIds` equal to the pet's `ownerIds` whenever the owners
+ * change (accepted invite, someone left). The client also updates viewerIds
+ * itself for immediacy, but that is best-effort (a partial batch, an app
+ * killed mid-way); this makes the denormalized field converge on the server.
+ */
+exports.onPetOwnersChanged = onDocumentUpdated("pets/{petId}", async (event) => {
+  const before = event.data.before.data() || {};
+  const after = event.data.after.data() || {};
+  if (!ownersChanged(before, after)) return;
+
+  // Owners are read from the pet doc, not taken from the trigger payload:
+  // invocations for two quick changes (accept, then leave) can finish out of
+  // order, and the older payload written last would give a departed owner
+  // access to the events again (or hide them from a new owner). Re-checking
+  // after the writes makes the last finisher converge on the current owners.
+  const petRef = db.collection("pets").doc(event.params.petId);
+  let synced = null;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const pet = await petRef.get();
+    if (!pet.exists) return; // onPetDeleted removes the events
+    const owners = pet.get("ownerIds") || [];
+    if (synced && sameMembers(synced, owners)) return;
+    await syncViewerIds(event.params.petId, owners);
+    synced = owners;
+  }
+});
+
+/**
+ * Sets `viewerIds` of all the pet's events to `owners` (where it differs).
+ * @param {string} petId the pet
+ * @param {string[]} owners its current ownerIds
+ */
+async function syncViewerIds(petId, owners) {
+  const snap = await db.collection("events")
+      .where("petId", "==", petId).get();
+  let batch = db.batch();
+  let count = 0;
+  for (const doc of snap.docs) {
+    if (sameMembers(doc.get("viewerIds") || [], owners)) continue;
+    batch.update(doc.ref, {viewerIds: owners});
+    if (++count === 450) {
+      await batch.commit();
+      batch = db.batch();
+      count = 0;
+    }
+  }
+  if (count > 0) await batch.commit();
+}
+
+/** New event on a shared pet – notify co-owners other than the author. */
+exports.onEventCreated = onDocumentCreated("events/{eventId}", async (event) => {
+  const data = event.data.data() || {};
+  if (!data.petId) return; // private event – we notify no one
+
+  // The source of truth for recipients is the pet's ownerIds read from the DB,
+  // NOT the event's viewerIds (written by the client – it could be spoofed).
+  let pet;
+  try {
+    pet = await db.collection("pets").doc(data.petId).get();
+  } catch (e) {
+    return;
+  }
+  if (!pet.exists) return;
+
+  const ownerIds = pet.get("ownerIds") || [];
+  const recipients = eventRecipients(data, ownerIds);
+  if (recipients.length === 0) return;
+  if (await alreadyHandled(event.id)) return;
+
+  const petName = pet.get("name");
+
+  await sendToUsers(
+    recipients,
+    (locale) => eventMessage(locale, petName),
+    {
+      type: "event",
+      petId: data.petId,
+      eventId: event.params.eventId,
+    },
+  );
+});
+
+/**
+ * Safety net: after a pet is deleted, removes its events and weights.
+ * The client (`deletePet`) usually does this itself, but this function cleans
+ * up leftovers from any deletion path (admin, modified client) so that orphaned
+ * events do not break co-owners' `watchAllVisible` stream.
+ */
+exports.onPetDeleted = onDocumentDeleted("pets/{petId}", async (event) => {
+  await deletePetData(event.params.petId);
+  const before = event.data && event.data.data();
+  await deletePhotoIfUnused(before && before.photoUrl,
+      replacedPhotoPath(before, null));
+});
+
+/**
+ * A pet's photo was replaced or removed – delete the old file. The client
+ * can't do it reliably: storage rules let only the uploader delete, and a
+ * co-owner may be the one changing the photo.
+ */
+exports.onPetPhotoChanged = onDocumentUpdated("pets/{petId}", async (event) => {
+  const before = event.data.before.data() || {};
+  const after = event.data.after.data() || {};
+  await deletePhotoIfUnused(before.photoUrl, replacedPhotoPath(before, after));
+});
+
+/**
+ * Deletes a pet photo unless another pet still shows it. Best-effort: a
+ * leftover file is only wasted storage, so errors are logged, not thrown
+ * (a throw would make the trigger retry forever).
+ * @param {string|undefined} url the photo's download URL
+ * @param {string|null} path its storage path (from replacedPhotoPath)
+ */
+async function deletePhotoIfUnused(url, path) {
+  if (!url || !path) return;
+  try {
+    const users = await db.collection("pets")
+        .where("photoUrl", "==", url).limit(1).get();
+    if (!users.empty) return;
+    await getStorage().bucket().file(path).delete({ignoreNotFound: true});
+  } catch (e) {
+    console.warn(`photo cleanup failed for ${path}`, e);
+  }
+}
+
+/**
+ * Deletes the documents of a query in batches of ≤450 (batch limit is 500).
+ * @param {FirebaseFirestore.Query} query documents to delete
+ */
+async function deleteQuery(query) {
+  const snap = await query.get();
+  let batch = db.batch();
+  let count = 0;
+  for (const doc of snap.docs) {
+    batch.delete(doc.ref);
+    if (++count === 450) {
+      await batch.commit();
+      batch = db.batch();
+      count = 0;
+    }
+  }
+  if (count > 0) await batch.commit();
+}
+
+/**
+ * Removes a pet's events and weights.
+ * @param {string} petId the pet
+ */
+async function deletePetData(petId) {
+  for (const col of ["events", "weights"]) {
+    await deleteQuery(db.collection(col).where("petId", "==", petId));
+  }
+}
+
+/**
+ * Deletes the caller's account and data (callable; Google Play requires
+ * in-app account deletion). Runs with the Admin SDK so it can remove
+ * everything in one go, including the append-only auth log:
+ * - pets the caller owns alone, with events, weights and photos,
+ * - the caller's membership in shared pets (those stay with the other
+ *   owners; onPetOwnersChanged then drops the caller from viewerIds),
+ * - pending invites to the caller, the caller's personal events,
+ * - the profile with its subcollections, photos no remaining pet uses,
+ * - finally the Firebase Auth user.
+ * Idempotent: a failed run can simply be retried (Auth is deleted last).
+ */
+exports.deleteAccount = onCall(async (request) => {
+  const uid = request.auth && request.auth.uid;
+  if (!uid) throw new HttpsError("unauthenticated", "Sign-in required.");
+  // Irreversible – require a fresh sign-in (the app re-authenticates first).
+  if (!isRecentLogin(request.auth.token.auth_time, Date.now() / 1000)) {
+    throw new HttpsError("failed-precondition", "recent-login-required");
+  }
+  const email = String(request.auth.token.email || "").toLowerCase();
+
+  const pets = db.collection("pets");
+  const [owned, invited] = await Promise.all([
+    pets.where("ownerIds", "array-contains", uid).get(),
+    pets.where("invitedIds", "array-contains", uid).get(),
+  ]);
+
+  // Per pet, decide inside a transaction on fresh data: an invite accepted or
+  // a co-owner leaving in the meantime must not lead to deleting a pet that
+  // now has other owners, or to an orphaned pet with no owners at all.
+  for (const doc of owned.docs) {
+    const deleted = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(doc.ref);
+      const owners = (snap.exists && snap.get("ownerIds")) || [];
+      if (!owners.includes(uid)) return false;
+      if (owners.every((o) => o === uid)) {
+        tx.delete(doc.ref); // nobody can accept an invite to it any more
+        return true;
+      }
+      const update = {ownerIds: FieldValue.arrayRemove(uid)};
+      for (const invitee of invitesSentBy(snap.get("inviters"), email)) {
+        update[`inviters.${invitee}`] = FieldValue.delete();
+      }
+      tx.update(doc.ref, update);
+      return false;
+    });
+    if (deleted) await deletePetData(doc.id);
+  }
+  for (const doc of invited.docs) {
+    await doc.ref.update({
+      invitedIds: FieldValue.arrayRemove(uid),
+      [`inviters.${uid}`]: FieldValue.delete(),
+    });
+  }
+  await deleteQuery(db.collection("events")
+      .where("userId", "==", uid).where("petId", "==", null));
+
+  // Photos: keep only files a remaining pet still points at (exact object
+  // path). Best-effort – a storage hiccup must not leave a half-deleted
+  // account behind.
+  try {
+    const keep = new Set();
+    for (const doc of [...owned.docs, ...invited.docs]) {
+      const snap = await doc.ref.get();
+      const path = snap.exists ? storagePathFromUrl(snap.get("photoUrl")) : null;
+      if (path) keep.add(path);
+    }
+    const [files] = await getStorage().bucket()
+        .getFiles({prefix: `pet_photos/${uid}/`});
+    for (const file of files) {
+      if (!keep.has(file.name)) await file.delete({ignoreNotFound: true});
+    }
+  } catch (e) {
+    console.warn(`deleteAccount: photo cleanup failed for ${uid}`, e);
+  }
+
+  // Tombstone BEFORE removing the profile: the rules refuse to recreate
+  // users/{uid} (or its auth log) for a deleted uid – a still-open app
+  // session would otherwise write the profile back while its token is valid.
+  await db.collection("deletedUsers").doc(uid)
+      .set({deletedAt: FieldValue.serverTimestamp()});
+  await db.recursiveDelete(db.collection("users").doc(uid));
+  try {
+    await getAuth().deleteUser(uid);
+  } catch (e) {
+    if (e.code !== "auth/user-not-found") throw e;
+  }
+  return {ok: true};
+});

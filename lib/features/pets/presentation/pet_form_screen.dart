@@ -4,9 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_cropper/image_cropper.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:intl/intl.dart';
 
 import '../../../core/router/app_router.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/input_sanitizer.dart';
+import '../../../core/utils/save_with_timeout.dart';
 import '../../../core/services/storage_service.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../auth/data/auth_repository.dart';
@@ -18,6 +21,7 @@ import '../domain/pet_species.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../../shared/widgets/gradient_app_bar.dart';
+import '../../../shared/widgets/filter_pills.dart';
 import '../../../shared/widgets/gradient_button.dart';
 
 class PetFormScreen extends ConsumerStatefulWidget {
@@ -37,6 +41,7 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
   final _coatTypeCtrl = TextEditingController();
   final _marksCtrl = TextEditingController();
   final _chipCtrl = TextEditingController();
+  final _linkCtrl = TextEditingController();
 
   PetSpecies _species = PetSpecies.cat;
   PetSex? _sex;
@@ -50,6 +55,25 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
   bool get _isEditing => widget.petId != null;
 
   @override
+  void initState() {
+    super.initState();
+    // Fill the form from the already-loaded pet list right away. It used to
+    // render with the defaults (cat) first and switch once the per-pet
+    // stream arrived – the wrong species flashed as selected.
+    if (_isEditing) {
+      final cached = ref
+          .read(petsStreamProvider)
+          .valueOrNull
+          ?.where((p) => p.id == widget.petId)
+          .firstOrNull;
+      if (cached != null) {
+        _populateFromPet(cached);
+        _populated = true;
+      }
+    }
+  }
+
+  @override
   void dispose() {
     _nameCtrl.dispose();
     _breedCtrl.dispose();
@@ -57,6 +81,7 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
     _coatTypeCtrl.dispose();
     _marksCtrl.dispose();
     _chipCtrl.dispose();
+    _linkCtrl.dispose();
     super.dispose();
   }
 
@@ -67,16 +92,19 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
     _coatTypeCtrl.text = pet.coatType ?? '';
     _marksCtrl.text = pet.distinguishingMarks ?? '';
     _chipCtrl.text = pet.chipNumber ?? '';
+    _linkCtrl.text = pet.registryLink ?? '';
     _species = pet.species;
     _sex = pet.sex;
     _birthDate = pet.birthDate;
     _existingPhotoUrl = pet.photoUrl;
   }
 
-  Future<void> _pickPhoto() async {
+  /// Picks a photo; without [source] it first asks camera vs gallery.
+  Future<void> _pickPhoto([ImageSource? source]) async {
     final l10n = AppLocalizations.of(context);
+    final toolbarColor = Theme.of(context).colorScheme.primary;
 
-    final source = await showModalBottomSheet<ImageSource>(
+    source ??= await showModalBottomSheet<ImageSource>(
       context: context,
       builder: (ctx) => SafeArea(
         child: Column(
@@ -101,16 +129,23 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
     final picked = await ImagePicker().pickImage(
       source: source,
       imageQuality: 90,
+      // Avatars are shown small; full-resolution camera shots (50+ MP) would
+      // upload slowly and can exceed the 5 MB limit in storage.rules.
+      maxWidth: 2048,
+      maxHeight: 2048,
     );
     if (picked == null) return;
 
     final cropped = await ImageCropper().cropImage(
       sourcePath: picked.path,
       aspectRatio: const CropAspectRatio(ratioX: 1, ratioY: 1),
+      maxWidth: 1080,
+      maxHeight: 1080,
+      compressQuality: 85,
       uiSettings: [
         AndroidUiSettings(
           toolbarTitle: l10n.photoPickerCrop,
-          toolbarColor: Theme.of(context).colorScheme.primary,
+          toolbarColor: toolbarColor,
           toolbarWidgetColor: Colors.white,
           lockAspectRatio: true,
           hideBottomControls: false,
@@ -118,6 +153,14 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
       ],
     );
     if (cropped != null) setState(() => _newPhotoFile = File(cropped.path));
+  }
+
+  /// Scans a QR code and inserts the raw content into the given field.
+  /// No analysis – the chip and link fields are independent.
+  Future<void> _scanInto(TextEditingController target) async {
+    final result = await context.push<String>(AppRoutes.chipScanner);
+    if (result == null || !mounted) return;
+    setState(() => target.text = result.trim());
   }
 
   Future<void> _submit(AppLocalizations l10n) async {
@@ -129,6 +172,7 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
       _showValidationError = false;
       _loading = true;
     });
+    var synced = true;
 
     try {
       final repo = ref.read(petRepositoryProvider);
@@ -138,7 +182,7 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
       String? photoUrl = _existingPhotoUrl;
       if (_newPhotoFile != null) {
         photoUrl = await ref.read(storageServiceProvider).uploadPetPhoto(
-          userId: userId!,
+          userId: userId,
           imageFile: _newPhotoFile!,
         );
       }
@@ -146,15 +190,27 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
       final name = InputSanitizer.sanitizeRequired(_nameCtrl.text, maxLength: 50);
       final breed = InputSanitizer.sanitize(_breedCtrl.text, maxLength: 50);
       final color = InputSanitizer.sanitize(_colorCtrl.text, maxLength: 50);
-      final coatType = InputSanitizer.sanitize(_coatTypeCtrl.text, maxLength: 50);
+      // The field is hidden for fish – don't keep a value typed before the
+      // species was switched.
+      final coatType = _species == PetSpecies.fish
+          ? null
+          : InputSanitizer.sanitize(_coatTypeCtrl.text, maxLength: 50);
       final marks = InputSanitizer.sanitize(_marksCtrl.text, maxLength: 500);
       final chipNumber = InputSanitizer.sanitize(_chipCtrl.text, maxLength: 15);
+      final registryLink =
+          InputSanitizer.sanitize(_linkCtrl.text, maxLength: 500);
 
       if (_isEditing) {
+        // the per-pet stream may still be connecting – fall back to the list
         final current =
-            ref.read(petForEditProvider(widget.petId)).valueOrNull;
+            ref.read(petForEditProvider(widget.petId)).valueOrNull ??
+                ref
+                    .read(petsStreamProvider)
+                    .valueOrNull
+                    ?.where((p) => p.id == widget.petId)
+                    .firstOrNull;
         if (current != null) {
-          await repo.updatePet(current.copyWith(
+          synced = await saveWithTimeout(repo.updatePet(current.copyWith(
             name: name,
             species: _species,
             photoUrl: photoUrl,
@@ -165,10 +221,11 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
             coatType: coatType,
             distinguishingMarks: marks,
             chipNumber: chipNumber,
-          ));
+            registryLink: registryLink,
+          )));
         }
       } else {
-        await repo.addPet(
+        synced = await saveWithTimeout(repo.addPet(
           name: name,
           species: _species,
           photoUrl: photoUrl,
@@ -179,10 +236,27 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
           coatType: coatType,
           distinguishingMarks: marks,
           chipNumber: chipNumber,
-        );
+          registryLink: registryLink,
+        ));
       }
 
+      if (!synced && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(l10n.commonSavedOffline),
+          behavior: SnackBarBehavior.floating,
+        ));
+      }
       if (mounted) context.pop();
+    } catch (e) {
+      // Used to escape unhandled: the spinner stopped but nothing told the
+      // user the save failed (e.g. photo upload timed out offline).
+      debugPrint('pet save failed: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(l10n.commonError),
+          behavior: SnackBarBehavior.floating,
+        ));
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -205,6 +279,14 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
       });
     }
 
+    // Editing, but the pet isn't loaded yet: don't show the defaults.
+    if (_isEditing && !_populated) {
+      return Scaffold(
+        appBar: GradientAppBar(title: Text(l10n.petFormEditTitle)),
+        body: const Center(child: CircularProgressIndicator()),
+      );
+    }
+
     return Scaffold(
       appBar: GradientAppBar(
         title: Text(
@@ -215,28 +297,54 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
         child: Form(
           key: _formKey,
           child: ListView(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(AppTheme.screenGutter, 8, AppTheme.screenGutter, 24),
           children: [
-            // Zdjęcie
+            // Photo + direct camera / gallery buttons
             Center(
-              child: GestureDetector(
+              child: _PhotoPicker(
+                species: _species,
+                image: _newPhotoFile != null
+                    ? FileImage(_newPhotoFile!) as ImageProvider
+                    : (_existingPhotoUrl != null
+                        ? NetworkImage(_existingPhotoUrl!)
+                        : null),
                 onTap: _pickPhoto,
-                child: CircleAvatar(
-                  radius: 56,
-                  backgroundImage: _newPhotoFile != null
-                      ? FileImage(_newPhotoFile!) as ImageProvider
-                      : (_existingPhotoUrl != null
-                          ? NetworkImage(_existingPhotoUrl!)
-                          : null),
-                  child: (_newPhotoFile == null && _existingPhotoUrl == null)
-                      ? const Icon(Icons.add_a_photo, size: 32)
-                      : null,
-                ),
               ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                _SoftButton(
+                  icon: Icons.photo_camera_outlined,
+                  label: l10n.photoPickerCamera,
+                  onTap: () => _pickPhoto(ImageSource.camera),
+                ),
+                const SizedBox(width: 8),
+                _SoftButton(
+                  icon: Icons.photo_library_outlined,
+                  label: l10n.photoPickerGallery,
+                  onTap: () => _pickPhoto(ImageSource.gallery),
+                ),
+                // Removing saves the pet without a photo; the onPetPhotoChanged
+                // function then deletes the old file from Storage.
+                if (_newPhotoFile != null || _existingPhotoUrl != null) ...[
+                  const SizedBox(width: 8),
+                  _SoftButton(
+                    icon: Icons.delete_outline_rounded,
+                    label: l10n.commonDelete,
+                    danger: true,
+                    onTap: () => setState(() {
+                      _newPhotoFile = null;
+                      _existingPhotoUrl = null;
+                    }),
+                  ),
+                ],
+              ],
             ),
             const SizedBox(height: 24),
 
-            // Imię
+            // Name
             TextFormField(
               controller: _nameCtrl,
               textCapitalization: TextCapitalization.sentences,
@@ -247,7 +355,7 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
             ),
             const SizedBox(height: 16),
 
-            // Gatunek
+            // Species
             _SpeciesPicker(
               selected: _species,
               onChanged: (s) => setState(() => _species = s),
@@ -255,24 +363,9 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
             ),
             const SizedBox(height: 16),
 
-            // Data urodzenia
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(l10n.petFieldBirthDate),
-              subtitle: _birthDate != null
-                  ? Text(_birthDate!.toLocal().toString().split(' ')[0])
-                  : null,
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (_birthDate != null)
-                    IconButton(
-                      icon: const Icon(Icons.clear, size: 18),
-                      onPressed: () => setState(() => _birthDate = null),
-                    ),
-                  const Icon(Icons.calendar_today_outlined),
-                ],
-              ),
+            // Birth date
+            InkWell(
+              borderRadius: BorderRadius.circular(14),
               onTap: () async {
                 final picked = await showDatePicker(
                   context: context,
@@ -282,51 +375,94 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
                 );
                 if (picked != null) setState(() => _birthDate = picked);
               },
+              child: InputDecorator(
+                isEmpty: _birthDate == null,
+                decoration: InputDecoration(
+                  labelText: l10n.petFieldBirthDate,
+                  suffixIcon: _birthDate != null
+                      ? IconButton(
+                          icon: const Icon(Icons.clear, size: 18),
+                          tooltip: MaterialLocalizations.of(context)
+                              .deleteButtonTooltip,
+                          onPressed: () => setState(() => _birthDate = null),
+                        )
+                      : const Icon(Icons.calendar_today_outlined),
+                ),
+                child: Text(_birthDate != null
+                    ? DateFormat('d.MM.yyyy').format(_birthDate!)
+                    : ''),
+              ),
             ),
-            const Divider(height: 1),
             const SizedBox(height: 16),
 
-            // Płeć
-            DropdownButtonFormField<PetSex?>(
-              value: _sex,
-              decoration: InputDecoration(labelText: l10n.petFieldSex),
-              items: [
-                const DropdownMenuItem(value: null, child: Text('—')),
-                ...PetSex.values.map((s) => DropdownMenuItem(
-                      value: s,
-                      child: Text(s.label(l10n)),
-                    )),
+            // Sex – tapping the selected option again clears it
+            _FieldLabel(l10n.petFieldSex),
+            SegmentedPills<PetSex?>(
+              options: {
+                for (final s in PetSex.values) s: s.label(l10n),
+              },
+              selected: _sex,
+              onChanged: (v) => setState(() => _sex = _sex == v ? null : v),
+            ),
+            const SizedBox(height: 24),
+
+            Text.rich(
+              TextSpan(
+                text: '${l10n.petFormDetails} ',
+                children: [
+                  TextSpan(
+                    text: l10n.petFormOptional,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+              style: Theme.of(context)
+                  .textTheme
+                  .titleMedium
+                  ?.copyWith(fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 14),
+
+            // Breed + coat colour side by side
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    controller: _breedCtrl,
+                    maxLength: 50,
+                    decoration:
+                        InputDecoration(labelText: l10n.petFieldBreed),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextFormField(
+                    controller: _colorCtrl,
+                    maxLength: 50,
+                    decoration:
+                        InputDecoration(labelText: l10n.petFieldColor),
+                  ),
+                ),
               ],
-              onChanged: (v) => setState(() => _sex = v),
             ),
             const SizedBox(height: 16),
 
-            // Rasa
-            TextFormField(
-              controller: _breedCtrl,
-              maxLength: 50,
-              decoration: InputDecoration(labelText: l10n.petFieldBreed),
-            ),
-            const SizedBox(height: 16),
+            // Coat type – fish have none
+            if (_species != PetSpecies.fish) ...[
+              TextFormField(
+                controller: _coatTypeCtrl,
+                maxLength: 50,
+                decoration:
+                    InputDecoration(labelText: l10n.petFieldCoatType),
+              ),
+              const SizedBox(height: 16),
+            ],
 
-            // Maść
-            TextFormField(
-              controller: _colorCtrl,
-              maxLength: 50,
-              decoration: InputDecoration(labelText: l10n.petFieldColor),
-            ),
-            const SizedBox(height: 16),
-
-            // Rodzaj włosa
-            TextFormField(
-              controller: _coatTypeCtrl,
-              maxLength: 50,
-              decoration:
-                  InputDecoration(labelText: l10n.petFieldCoatType),
-            ),
-            const SizedBox(height: 16),
-
-            // Znaki szczególne
+            // Distinguishing marks
             TextFormField(
               controller: _marksCtrl,
               maxLines: 3,
@@ -336,29 +472,49 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
             ),
             const SizedBox(height: 16),
 
-            // Numer mikroczipa
+            // Microchip number
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
                   child: TextFormField(
                     controller: _chipCtrl,
                     decoration: InputDecoration(
-                        labelText: l10n.petFieldChipNumber),
+                      labelText: l10n.petFieldChipNumber,
+                      prefixIcon: const Icon(Icons.memory_outlined),
+                    ),
                     keyboardType: TextInputType.number,
                     maxLength: 15,
                   ),
                 ),
                 const SizedBox(width: 8),
-                IconButton.outlined(
-                  icon: const Icon(Icons.qr_code_scanner),
+                _ScanButton(
                   tooltip: l10n.petScanChip,
-                  onPressed: () async {
-                    final result =
-                        await context.push<String>(AppRoutes.chipScanner);
-                    if (result != null) {
-                      setState(() => _chipCtrl.text = result);
-                    }
-                  },
+                  onPressed: () => _scanInto(_chipCtrl),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+
+            // Pet link (e.g. registry profile from the QR code)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    controller: _linkCtrl,
+                    keyboardType: TextInputType.url,
+                    maxLength: 500,
+                    decoration: InputDecoration(
+                      labelText: l10n.petFieldRegistryLink,
+                      prefixIcon: const Icon(Icons.link_rounded),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                _ScanButton(
+                  tooltip: l10n.petScanChip,
+                  onPressed: () => _scanInto(_linkCtrl),
                 ),
               ],
             ),
@@ -411,6 +567,8 @@ class _SpeciesPicker extends StatelessWidget {
     PetSpecies.dog,
     PetSpecies.rabbit,
     PetSpecies.hamster,
+    PetSpecies.fish,
+    PetSpecies.other,
   ];
 
   @override
@@ -431,8 +589,8 @@ class _SpeciesPicker extends StatelessWidget {
             duration: const Duration(milliseconds: 150),
             decoration: BoxDecoration(
               gradient: isSelected ? species.gradient : null,
-              color: isSelected ? null : Colors.white,
-              borderRadius: BorderRadius.circular(16),
+              color: isSelected ? null : colorScheme.surface,
+              borderRadius: BorderRadius.circular(18),
               border: Border.all(
                 color: Colors.transparent,
                 width: 2,
@@ -466,6 +624,143 @@ class _SpeciesPicker extends StatelessWidget {
           ),
         );
       }).toList(),
+    );
+  }
+}
+
+/// Round photo slot: the picked / current photo, or a camera icon on the
+/// species' soft colour.
+class _PhotoPicker extends StatelessWidget {
+  const _PhotoPicker({
+    required this.species,
+    required this.image,
+    required this.onTap,
+  });
+
+  final PetSpecies species;
+  final ImageProvider? image;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    return Semantics(
+      button: true,
+      label: l10n.petFieldPhoto,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          width: 116,
+          height: 116,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: species.color.withValues(alpha: 0.12),
+            border: Border.all(
+              color: species.color.withValues(alpha: 0.35),
+              width: 2,
+            ),
+            image: image == null
+                ? null
+                : DecorationImage(image: image!, fit: BoxFit.cover),
+          ),
+          child: image == null
+              ? Icon(Icons.add_a_photo_outlined, size: 34, color: species.color)
+              : null,
+        ),
+      ),
+    );
+  }
+}
+
+/// Small white pill with an icon (camera / gallery).
+class _SoftButton extends StatelessWidget {
+  const _SoftButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.danger = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  /// Destructive action (remove photo): danger colours.
+  final bool danger;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = AppColors.of(context);
+    final fg = danger ? colors.dangerFg : null;
+    return Material(
+      color: danger ? colors.dangerBg : theme.colorScheme.surface,
+      shape: const StadiumBorder(),
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 18, color: fg),
+              const SizedBox(width: 6),
+              Text(label,
+                  style: theme.textTheme.labelLarge
+                      ?.copyWith(fontWeight: FontWeight.w700, color: fg)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FieldLabel extends StatelessWidget {
+  const _FieldLabel(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 4, bottom: 6),
+      child: Text(
+        text,
+        style: Theme.of(context)
+            .textTheme
+            .labelLarge
+            ?.copyWith(fontWeight: FontWeight.w700),
+      ),
+    );
+  }
+}
+
+/// QR-scan button as tall as the text field next to it next to the chip / link fields.
+class _ScanButton extends StatelessWidget {
+  const _ScanButton({required this.tooltip, required this.onPressed});
+
+  final String tooltip;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: scheme.primaryContainer,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onPressed,
+          child: SizedBox.square(
+            dimension: 56,
+            child: Icon(Icons.qr_code_scanner_rounded,
+                color: scheme.onPrimaryContainer),
+          ),
+        ),
+      ),
     );
   }
 }

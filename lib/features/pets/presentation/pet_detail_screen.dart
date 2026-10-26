@@ -1,29 +1,37 @@
+import 'package:cloud_firestore/cloud_firestore.dart' show FirebaseException;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/providers/auth_provider.dart';
 import '../../../core/providers/locale_provider.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/utils/date_utils.dart';
 import '../../../l10n/app_localizations.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:url_launcher/url_launcher.dart';
 
-import '../../../shared/widgets/event_badge.dart';
 import '../../../shared/widgets/error_view.dart';
+import '../../../shared/widgets/filter_pills.dart';
 import '../../../shared/widgets/gradient_app_bar.dart';
+import '../../../shared/widgets/gradient_button.dart';
 import '../../../shared/widgets/dialog_actions.dart';
+import '../../../shared/widgets/emphasized_text.dart';
 import '../../../shared/widgets/event_tile.dart';
-import '../../../shared/widgets/pet_avatar.dart';
 import '../../events/domain/event_model.dart';
 import '../../events/domain/event_type.dart';
+import '../../weight/data/weight_providers.dart';
 import '../../weight/presentation/weight_section.dart';
 import '../data/pet_providers.dart';
 import '../data/pet_repository.dart';
 import '../domain/pet_model.dart';
-import '../domain/pet_sex.dart';
 import '../domain/pet_species.dart';
+import '../../../core/theme/app_theme.dart';
+
+/// Choice of deletion scope for a shared pet.
+enum _DeleteChoice { cancel, leaveOnly, everyone }
 
 class PetDetailScreen extends ConsumerStatefulWidget {
   const PetDetailScreen({super.key, required this.petId});
@@ -34,24 +42,46 @@ class PetDetailScreen extends ConsumerStatefulWidget {
   ConsumerState<PetDetailScreen> createState() => _PetDetailScreenState();
 }
 
-class _PetDetailScreenState extends ConsumerState<PetDetailScreen>
-    with SingleTickerProviderStateMixin {
-  late final TabController _tabController;
+class _PetDetailScreenState extends ConsumerState<PetDetailScreen> {
   int _tabIndex = 0;
+
+  /// Whether only white (card / tab bar) is behind the status bar – then it
+  /// needs dark icons; white ones over the photo otherwise. Derived from the
+  /// scroll position: with a short list the tab bar never fully pins, so the
+  /// sliver's own shrinkOffset/overlapsContent stay at zero.
+  bool _whiteUnderStatusBar = false;
+  final _scroll = ScrollController();
+
+  void _onScroll() {
+    // The photo app bar (full width, 1.2:1) collapses to a status-bar-high
+    // strip; FlexibleSpaceBar fades the photo into the surface colour over
+    // the last kToolbarHeight of the collapse. Past half of that fade the
+    // status bar sits on (almost) plain surface.
+    final size = MediaQuery.sizeOf(context);
+    final statusBar = MediaQuery.paddingOf(context).top;
+    final collapseAt = size.width / 1.2 - statusBar;
+    final white = _scroll.offset >= collapseAt - kToolbarHeight / 2;
+    if (white != _whiteUnderStatusBar) {
+      setState(() => _whiteUnderStatusBar = white);
+    }
+  }
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
-    _tabController.addListener(() {
-      if (_tabController.indexIsChanging) return;
-      setState(() => _tabIndex = _tabController.index);
-    });
+    _scroll.addListener(_onScroll);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Rotation / window resize changes the photo height – re-evaluate.
+    if (_scroll.hasClients) _onScroll();
   }
 
   @override
   void dispose() {
-    _tabController.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -68,7 +98,57 @@ class _PetDetailScreenState extends ConsumerState<PetDetailScreen>
     AppLocalizations l10n,
   ) async {
     final repo = ref.read(petRepositoryProvider);
+    final isShared = pet.ownerIds.length > 1;
 
+    if (isShared) {
+      // Shared pet – let the user choose the deletion scope.
+      final choice = await showDialog<_DeleteChoice>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(l10n.commonConfirmDelete),
+          content: EmphasizedText(
+            value: pet.name,
+            text: l10n.petDeleteSharedConfirm,
+          ),
+          actions: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                DialogChoiceButton(
+                  label: l10n.petLeaveOnly,
+                  onPressed: () => Navigator.pop(ctx, _DeleteChoice.leaveOnly),
+                ),
+                const SizedBox(height: 10),
+                DialogChoiceButton(
+                  label: l10n.petDeleteForEveryone,
+                  style: DialogChoiceStyle.danger,
+                  onPressed: () => Navigator.pop(ctx, _DeleteChoice.everyone),
+                ),
+                const SizedBox(height: 10),
+                DialogChoiceButton(
+                  label: l10n.commonCancel,
+                  onPressed: () => Navigator.pop(ctx, _DeleteChoice.cancel),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+      if (!context.mounted ||
+          choice == null ||
+          choice == _DeleteChoice.cancel) {
+        return;
+      }
+      context.go(AppRoutes.petsList);
+      if (choice == _DeleteChoice.leaveOnly) {
+        repo.leavePet(pet.id);
+      } else {
+        repo.deletePet(pet.id);
+      }
+      return;
+    }
+
+    // Standalone pet – regular confirmation.
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -86,53 +166,101 @@ class _PetDetailScreenState extends ConsumerState<PetDetailScreen>
     );
     if (confirm == true && context.mounted) {
       context.go(AppRoutes.petsList);
-      if (pet.ownerIds.length > 1) {
-        repo.leavePet(pet.id);
-      } else {
-        repo.deletePet(pet.id);
-      }
+      repo.deletePet(pet.id);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final petAsync = ref.watch(petDetailProvider(widget.petId));
+    var petAsync = ref.watch(petDetailProvider(widget.petId));
+    // While the per-pet stream is still connecting, show the pet from the
+    // already-loaded list – otherwise the screen slides in as a bare spinner
+    // and the content pops in mid-animation.
+    if (petAsync.isLoading && !petAsync.hasValue) {
+      final cached = ref
+          .watch(petsStreamProvider)
+          .valueOrNull
+          ?.where((p) => p.id == widget.petId)
+          .firstOrNull;
+      if (cached != null) petAsync = AsyncData(cached);
+    }
 
     return petAsync.when(
       loading: () => const Scaffold(
           body: Center(child: CircularProgressIndicator())),
-      error: (e, _) => Scaffold(body: ErrorView(error: e)),
+      // No read access any more (declined invite, removed from the pet) –
+      // e.g. opened from an old invite notification.
+      error: (e, _) => e is FirebaseException && e.code == 'permission-denied'
+          ? const _PetUnavailable()
+          : Scaffold(body: ErrorView(error: e)),
       data: (pet) {
-        if (pet == null) {
-          return Scaffold(
-            appBar: GradientAppBar(),
-            body: const Center(child: Icon(Icons.error)),
-          );
+        if (pet == null) return const _PetUnavailable();
+        // An invitee can read the pet but not its events/weights until they
+        // accept (rules) – the invite notification opens this screen, which
+        // used to end in a permission error. Offer the invite instead.
+        final myUid = ref.watch(authUserProvider).valueOrNull?.uid;
+        if (myUid != null && !pet.ownerIds.contains(myUid)) {
+          return pet.invitedIds.contains(myUid)
+              ? _PendingInvite(pet: pet, uid: myUid)
+              : const _PetUnavailable();
         }
+        // Over the photo: white icons. Over the collapsed (surface) bar: icons
+        // that contrast with it – dark in light mode, light in dark mode.
+        final overlay = _whiteUnderStatusBar &&
+                Theme.of(context).brightness == Brightness.light
+            ? SystemUiOverlayStyle.dark
+            : SystemUiOverlayStyle.light;
+        final size = MediaQuery.sizeOf(context);
+        final statusBar = MediaQuery.paddingOf(context).top;
+        final ground = AppColors.of(context).ground;
         return AnnotatedRegion<SystemUiOverlayStyle>(
-          value: SystemUiOverlayStyle.light,
+          value: overlay,
           child: Scaffold(
+          backgroundColor: ground,
           body: CustomScrollView(
+              controller: _scroll,
               slivers: [
-                SliverToBoxAdapter(child: _PetInfoHeader(
-                  pet: pet,
-                  onBack: () => context.pop(),
-                  onShare: () => _showShareDialog(context, pet),
-                  onEdit: () => context.push(AppRoutes.petEdit.replaceFirst(':petId', pet.id)),
-                  onDelete: () => _confirmDelete(context, pet, l10n),
-                )),
+                // The photo collapses into a plain ground-coloured strip
+                // under the status bar; the tabs then pin right below it.
+                // (A fixed status-bar spacer above the tabs left a visible
+                // gap under the pet details.)
+                SliverAppBar(
+                  pinned: true,
+                  automaticallyImplyLeading: false,
+                  toolbarHeight: 0,
+                  expandedHeight: size.width / 1.2 - statusBar,
+                  backgroundColor: ground,
+                  surfaceTintColor: Colors.transparent,
+                  shadowColor: Colors.transparent,
+                  elevation: 0,
+                  scrolledUnderElevation: 0,
+                  systemOverlayStyle: overlay,
+                  flexibleSpace: FlexibleSpaceBar(
+                    collapseMode: CollapseMode.pin,
+                    background: _PetPhoto(
+                      pet: pet,
+                      onBack: () => context.pop(),
+                      onShare: () => _showShareDialog(context, pet),
+                      onEdit: () => context.push(
+                          AppRoutes.petEdit.replaceFirst(':petId', pet.id)),
+                      onDelete: () => _confirmDelete(context, pet, l10n),
+                    ),
+                  ),
+                ),
+                SliverToBoxAdapter(child: _PetInfoHeader(pet: pet)),
                 SliverPersistentHeader(
                   pinned: true,
                   delegate: _StickyTabBarDelegate(
-                    TabBar(
-                      controller: _tabController,
-                      tabs: [
-                        Tab(text: l10n.eventsListTitle),
-                        Tab(text: l10n.weightTitle),
-                      ],
+                    SegmentedPills<int>(
+                      options: {
+                        0: l10n.eventsListTitle,
+                        1: l10n.weightTitle,
+                      },
+                      selected: _tabIndex,
+                      onChanged: (i) => setState(() => _tabIndex = i),
                     ),
-                    topPadding: 0,
+                    background: ground,
                   ),
                 ),
                 SliverToBoxAdapter(
@@ -142,34 +270,22 @@ class _PetDetailScreenState extends ConsumerState<PetDetailScreen>
                 ),
               ],
             ),
-          floatingActionButton: GestureDetector(
-            onTap: () => context.push('${AppRoutes.eventAdd}?petId=${pet.id}'),
-            child: Container(
-              width: 84,
-              height: 84,
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surface,
-                shape: BoxShape.circle,
-              ),
-              padding: const EdgeInsets.all(10),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [Color(0xFF7925B8), Color(0xFF250D4B)],
-                  ),
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF571C90).withValues(alpha: 0.45),
-                      blurRadius: 12,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-                child: const Icon(Icons.add, color: Colors.white, size: 32),
-              ),
+          // Follows the active tab: on "Weight" it adds a measurement. It used
+          // to always add an event, and the weight button sat below the
+          // whole measurement list.
+          floatingActionButtonLocation:
+              FloatingActionButtonLocation.centerFloat,
+          floatingActionButton: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppTheme.screenGutter),
+            child: GradientButton(
+              icon: _tabIndex == 0
+                  ? Icons.add_rounded
+                  : Icons.monitor_weight_outlined,
+              onPressed: () => _tabIndex == 0
+                  ? context.push('${AppRoutes.eventAdd}?petId=${pet.id}')
+                  : showAddWeightSheet(context, pet.id),
+              child: Text(
+                  _tabIndex == 0 ? l10n.eventsAddButton : l10n.weightAddButton),
             ),
           ),
         ));
@@ -181,51 +297,42 @@ class _PetDetailScreenState extends ConsumerState<PetDetailScreen>
 // ── Sticky tab bar ────────────────────────────────────────────────────────────
 
 class _StickyTabBarDelegate extends SliverPersistentHeaderDelegate {
-  const _StickyTabBarDelegate(this.tabBar, {required this.topPadding});
-  final TabBar tabBar;
-  final double topPadding;
+  const _StickyTabBarDelegate(this.tabs, {required this.background});
+  final Widget tabs;
+  final Color background;
+
+  static const _height = 64.0;
 
   @override
-  double get minExtent => tabBar.preferredSize.height + topPadding;
+  double get minExtent => _height;
   @override
-  double get maxExtent => tabBar.preferredSize.height + topPadding;
+  double get maxExtent => _height;
 
   @override
   Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
-    // When pinned the tab bar overlaps the status bar area.
-    // Switch to dark icons so the clock/battery remain readable on the light surface.
-    // When not pinned the outer AnnotatedRegion.light keeps icons white over the photo.
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: overlapsContent
-          ? SystemUiOverlayStyle.dark
-          : SystemUiOverlayStyle.light,
-      child: ColoredBox(
-        color: Theme.of(context).colorScheme.surface,
-        child: tabBar,
+    // Pins right below the collapsed photo SliverAppBar, which covers the
+    // status bar. The status-bar icon colour is set by the screen
+    // (_whiteUnderStatusBar).
+    return ColoredBox(
+      color: background,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+            AppTheme.screenGutter, 10, AppTheme.screenGutter, 10),
+        child: tabs,
       ),
     );
   }
 
+  // The segmented control carries the selected tab – rebuild on every change.
   @override
-  bool shouldRebuild(_StickyTabBarDelegate oldDelegate) =>
-      oldDelegate.topPadding != topPadding;
+  bool shouldRebuild(_StickyTabBarDelegate oldDelegate) => true;
 }
 
 // ── Pet info header ───────────────────────────────────────────────────────────
 
 class _PetInfoHeader extends ConsumerWidget {
-  const _PetInfoHeader({
-    required this.pet,
-    required this.onBack,
-    required this.onShare,
-    required this.onEdit,
-    required this.onDelete,
-  });
+  const _PetInfoHeader({required this.pet});
   final Pet pet;
-  final VoidCallback onBack;
-  final VoidCallback onShare;
-  final VoidCallback onEdit;
-  final VoidCallback onDelete;
 
   String _ageLabel(DateTime birthDate, AppLocalizations l10n) {
     final years = AppDateUtils.ageInYears(birthDate);
@@ -242,159 +349,308 @@ class _PetInfoHeader extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
     final locale = ref.watch(localeProvider).languageCode;
-    final initials = pet.name.trim().isEmpty ? '?' : pet.name.trim()[0].toUpperCase();
 
-    // Wiersz podtytułu: gatunek  ·  rasa
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final colors = AppColors.of(context);
+
+    // Subtitle: species  ·  breed
     final subtitle = [
       pet.species.label(l10n),
       if (pet.breed != null) pet.breed!,
-    ].join('  ·  ');
+    ].join(' · ');
 
-    // Pary danych (icon, value, copyable)
-    final cells = <(IconData, String, bool)>[
+    // Latest measurement (the list is sorted oldest → newest).
+    final latestWeight =
+        ref.watch(weightProvider(pet.id)).valueOrNull?.lastOrNull?.weight;
+
+    // Label / value facts, three per row.
+    final facts = <(String, String)>[
       if (pet.birthDate != null)
-        (Icons.cake_outlined, AppDateUtils.formatDate(pet.birthDate!, locale: locale), false),
-      if (pet.birthDate != null)
-        (Icons.hourglass_empty_outlined, _ageLabel(pet.birthDate!, l10n), false),
-      if (pet.sex != null)
-        (Icons.wc_outlined, pet.sex!.label(l10n), false),
-      if (pet.color != null)
-        (Icons.palette_outlined, pet.color!, false),
-      if (pet.coatType != null)
-        (Icons.content_cut_outlined, pet.coatType!, false),
-      if (pet.chipNumber != null)
-        (Icons.memory_outlined, pet.chipNumber!, true),
+        (l10n.petFieldBirthDate,
+            AppDateUtils.formatDate(pet.birthDate!, locale: locale)),
+      if (pet.birthDate != null) (l10n.petAge, _ageLabel(pet.birthDate!, l10n)),
+      if (latestWeight != null)
+        (l10n.weightTitle, formatKg(latestWeight, locale)),
+      if (pet.color != null) (l10n.petFieldColor, pet.color!),
+      if (pet.coatType != null && pet.species != PetSpecies.fish)
+        (l10n.petFieldCoatType, pet.coatType!),
+      if (pet.sex != null) (l10n.petFieldSex, pet.sex!.label(l10n)),
     ];
+    final factRows = <List<(String, String)>>[
+      for (var i = 0; i < facts.length; i += 3)
+        facts.sublist(i, i + 3 > facts.length ? facts.length : i + 3),
+    ];
+    final hasIds = pet.chipNumber != null || pet.registryLink != null;
+    final marks = pet.distinguishingMarks;
 
-    // Grupuj po 2 w wiersze
-    final rows = <List<(IconData, String, bool)>>[];
-    for (var i = 0; i < cells.length; i += 2) {
-      rows.add(cells.sublist(i, i + 2 > cells.length ? cells.length : i + 2));
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // Zdjęcie z białym zaokrąglonym paskiem nachodzącym na dół
-        Stack(
-          clipBehavior: Clip.none,
+    Widget fact((String, String) f) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            AspectRatio(
-              aspectRatio: 1.2,
-              child: pet.photoUrl != null
-                  ? CachedNetworkImage(
-                      imageUrl: pet.photoUrl!,
-                      fit: BoxFit.cover,
-                      filterQuality: FilterQuality.medium,
-                    )
-                  : DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: pet.species.gradient,
-                      ),
-                      child: Align(
-                        alignment: const Alignment(0, 0.4),
-                        child: pet.species.svgAsset != null
-                            ? SvgPicture.asset(
-                                pet.species.svgAsset!,
-                                width: 128,
-                                height: 128,
-                                colorFilter: const ColorFilter.mode(
-                                  Colors.white,
-                                  BlendMode.srcIn,
-                                ),
-                              )
-                            : Text(
-                                initials,
-                                style: const TextStyle(
-                                  fontSize: 72,
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.white,
-                                ),
-                              ),
-                      ),
-                    ),
-            ),
-            Positioned(
-              bottom: 0,
-              left: 0,
-              right: 0,
-              height: 24,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.surface,
-                  borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-                ),
+            Text(
+              f.$1,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+                fontWeight: FontWeight.w700,
               ),
             ),
-            Positioned(
-              top: MediaQuery.of(context).padding.top + 8,
-              left: 8,
-              child: _CircleIconButton(icon: Icons.arrow_back, onPressed: onBack),
-            ),
-            Positioned(
-              top: MediaQuery.of(context).padding.top + 8,
-              right: 8,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _CircleIconButton(icon: Icons.person_add_outlined, onPressed: onShare),
-                  const SizedBox(width: 4),
-                  _CircleIconButton(icon: Icons.edit_outlined, onPressed: onEdit),
-                  const SizedBox(width: 4),
-                  _CircleIconButton(icon: Icons.delete_outlined, onPressed: onDelete),
-                ],
-              ),
+            const SizedBox(height: 2),
+            Text(
+              f.$2,
+              style: theme.textTheme.bodyMedium
+                  ?.copyWith(fontWeight: FontWeight.w700),
             ),
           ],
-        ),
+        );
 
-        // Imię + podtytuł + dane
-        Container(
-          color: Theme.of(context).colorScheme.surface,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    final sections = <Widget>[
+      if (factRows.isNotEmpty)
+        Column(
+          children: [
+            for (final row in factRows)
+              Padding(
+                padding: EdgeInsets.only(bottom: row == factRows.last ? 0 : 12),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (var i = 0; i < 3; i++) ...[
+                      if (i > 0) const SizedBox(width: 12),
+                      Expanded(
+                          child: i < row.length ? fact(row[i]) : const SizedBox()),
+                    ],
+                  ],
+                ),
+              ),
+          ],
+        ),
+      if (hasIds)
+        Row(
+          children: [
+            Expanded(
+              child: pet.chipNumber != null
+                  ? fact((l10n.petFieldChipNumber, _groupDigits(pet.chipNumber!)))
+                  : const SizedBox(),
+            ),
+            if (pet.chipNumber != null)
+              _SquareIconButton(
+                icon: Icons.copy_rounded,
+                tooltip: l10n.petCopied,
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: pet.chipNumber!));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(l10n.petCopied),
+                      duration: const Duration(seconds: 2),
+                      behavior: SnackBarBehavior.floating,
+                    ),
+                  );
+                },
+              ),
+            if (pet.registryLink != null) ...[
+              const SizedBox(width: 8),
+              _SquareIconButton(
+                icon: Icons.link_rounded,
+                tooltip: l10n.petFieldRegistryLink,
+                onPressed: () => _openLink(pet.registryLink!),
+              ),
+            ],
+          ],
+        ),
+      if (marks != null) fact((l10n.petFieldDistinguishingMarks, marks)),
+    ];
+
+    // Name + subtitle + facts card (the photo is in the SliverAppBar above)
+    return ColoredBox(
+      color: colors.ground,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(AppTheme.screenGutter, 0, AppTheme.screenGutter, 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.end,
+              spacing: 10,
               children: [
                 Text(
                   pet.name,
-                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
+                  style: theme.textTheme.headlineMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.5,
+                  ),
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        color: Theme.of(context).colorScheme.outline,
-                      ),
-                ),
-                if (cells.isNotEmpty || pet.distinguishingMarks != null) ...[
-                  const SizedBox(height: 16),
-                  ...rows.map((row) => Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(child: _InfoCell(icon: row[0].$1, value: row[0].$2, copyable: row[0].$3)),
-                            if (row.length > 1)
-                              Expanded(child: _InfoCell(icon: row[1].$1, value: row[1].$2, copyable: row[1].$3))
-                            else
-                              const Expanded(child: SizedBox()),
-                          ],
-                        ),
-                      )),
-                  if (pet.distinguishingMarks != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: _InfoCell(
-                        icon: Icons.stars_outlined,
-                        value: pet.distinguishingMarks!,
-                      ),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Text(
+                    subtitle,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w600,
                     ),
-                ],
+                  ),
+                ),
               ],
             ),
+            // Shared pets were indistinguishable from own ones.
+            if (pet.ownerIds.length > 1) ...[
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Icon(Icons.group_outlined, size: 18, color: scheme.primary),
+                  const SizedBox(width: 6),
+                  Text(
+                    l10n.petSharedBadge(pet.ownerIds.length),
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: scheme.primary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            if (sections.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: scheme.surface,
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (var i = 0; i < sections.length; i++) ...[
+                      if (i > 0)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          child: Divider(height: 1, color: colors.line),
+                        ),
+                      sections[i],
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// "123456789123456" → "123 456 789 123 456" (easier to read aloud).
+  static String _groupDigits(String raw) {
+    if (!RegExp(r'^\d+$').hasMatch(raw)) return raw;
+    final buf = StringBuffer();
+    for (var i = 0; i < raw.length; i++) {
+      if (i > 0 && i % 3 == 0) buf.write(' ');
+      buf.write(raw[i]);
+    }
+    return buf.toString();
+  }
+
+  static Future<void> _openLink(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null) return;
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
+  }
+}
+
+// ── Pet photo (expanded part of the SliverAppBar) ─────────────────────────────
+
+/// Full-width photo (or species artwork) with the action buttons and a white
+/// rounded edge at the bottom. Lives in a collapsing SliverAppBar, so it can
+/// sit under the status bar while the collapsed bar takes its place.
+class _PetPhoto extends StatelessWidget {
+  const _PetPhoto({
+    required this.pet,
+    required this.onBack,
+    required this.onShare,
+    required this.onEdit,
+    required this.onDelete,
+  });
+  final Pet pet;
+  final VoidCallback onBack;
+  final VoidCallback onShare;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final initials = pet.name.trim().isEmpty ? '?' : pet.name.trim()[0].toUpperCase();
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        SizedBox.expand(
+          child: pet.photoUrl != null
+              ? CachedNetworkImage(
+                  imageUrl: pet.photoUrl!,
+                  fit: BoxFit.cover,
+                  filterQuality: FilterQuality.medium,
+                )
+              : DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: pet.species.gradient,
+                  ),
+                  child: Align(
+                    alignment: const Alignment(0, 0.4),
+                    child: pet.species.svgAsset != null
+                        ? SvgPicture.asset(
+                            pet.species.svgAsset!,
+                            width: 128,
+                            height: 128,
+                            colorFilter: const ColorFilter.mode(
+                              Colors.white,
+                              BlendMode.srcIn,
+                            ),
+                          )
+                        : Text(
+                            initials,
+                            style: const TextStyle(
+                              fontSize: 72,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white,
+                            ),
+                          ),
+                  ),
+                ),
+        ),
+        Positioned(
+          bottom: 0,
+          left: 0,
+          right: 0,
+          height: 24,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: AppColors.of(context).ground,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+            ),
+          ),
+        ),
+        Positioned(
+          top: MediaQuery.of(context).padding.top + 8,
+          left: 16,
+          child: _CircleIconButton(
+            icon: Icons.arrow_back_rounded,
+            tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+            onPressed: onBack,
+          ),
+        ),
+        Positioned(
+          top: MediaQuery.of(context).padding.top + 8,
+          right: 16,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _CircleIconButton(
+                icon: Icons.person_add_alt_rounded,
+                tooltip: AppLocalizations.of(context).petShareTitle,
+                onPressed: onShare,
+              ),
+              const SizedBox(width: 8),
+              _MoreMenu(onEdit: onEdit, onDelete: onDelete),
+            ],
           ),
         ),
       ],
@@ -402,7 +658,49 @@ class _PetInfoHeader extends ConsumerWidget {
   }
 }
 
-// ── Tab: Wydarzenia ───────────────────────────────────────────────────────────
+/// "…" menu with the less frequent actions (edit, delete).
+class _MoreMenu extends StatelessWidget {
+  const _MoreMenu({required this.onEdit, required this.onDelete});
+
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final danger = AppColors.of(context).dangerFg;
+    return Material(
+      color: Colors.white.withValues(alpha: 0.92),
+      shape: const CircleBorder(),
+      child: PopupMenuButton<VoidCallback>(
+        tooltip: l10n.petMoreActions,
+        icon: const Icon(Icons.more_horiz_rounded, color: AppTheme.ink),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        onSelected: (action) => action(),
+        itemBuilder: (_) => [
+          PopupMenuItem(
+            value: onEdit,
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.edit_outlined),
+              title: Text(l10n.commonEdit),
+            ),
+          ),
+          PopupMenuItem(
+            value: onDelete,
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.delete_outline, color: danger),
+              title: Text(l10n.commonDelete, style: TextStyle(color: danger)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ── Tab: Events ───────────────────────────────────────────────────────────
 
 class _EventsTab extends ConsumerStatefulWidget {
   const _EventsTab({required this.pet});
@@ -439,15 +737,28 @@ class _EventsTabState extends ConsumerState<_EventsTab> {
     final upcoming = <PetEvent>[];
     final overdue = <PetEvent>[];
     final past = <PetEvent>[];
+    // Latest missed occurrence per fixed series – the same rule as the home
+    // screen; listing every missed daily dose filled the tab (11 rows).
+    final latestOverduePerSeries = <String, PetEvent>{};
     for (final e in _filtered) {
       if (e.isTemplate || (!e.isDone && e.dateTime.isAfter(now))) {
         upcoming.add(e);
-      } else if (!e.isDone && !e.dateTime.isAfter(now) && (e.isVirtual || e.recurrence != null)) {
-        overdue.add(e);
+      } else if (!e.isDone) {
+        // Any missed event is overdue – a one-off visit used to land in
+        // "History" here while the home screen showed it as overdue.
+        if (e.isVirtual) {
+          final prev = latestOverduePerSeries[e.templateId!];
+          if (prev == null || e.dateTime.isAfter(prev.dateTime)) {
+            latestOverduePerSeries[e.templateId!] = e;
+          }
+        } else {
+          overdue.add(e);
+        }
       } else {
         past.add(e);
       }
     }
+    overdue.addAll(latestOverduePerSeries.values);
     past.sort((a, b) => b.dateTime.compareTo(a.dateTime));
     overdue.sort((a, b) => a.dateTime.compareTo(b.dateTime));
     _upcoming = upcoming;
@@ -458,7 +769,6 @@ class _EventsTabState extends ConsumerState<_EventsTab> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final locale = ref.watch(localeProvider).languageCode;
     final eventsAsync = ref.watch(petEventsProvider(widget.pet.id));
 
     final allEvents = eventsAsync.valueOrNull ?? const [];
@@ -473,80 +783,69 @@ class _EventsTabState extends ConsumerState<_EventsTab> {
     final past = _past;
     final filtered = _filtered;
 
+    final scheme = Theme.of(context).colorScheme;
     final bottomPadding = MediaQuery.of(context).padding.bottom + 100;
     return Padding(
-      padding: EdgeInsets.fromLTRB(16, 16, 16, bottomPadding),
+      padding: EdgeInsets.fromLTRB(0, 0, 0, bottomPadding),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Chipy filtrowania
+          // Type filter (only when there is something to choose between)
           if (allEvents.isNotEmpty && presentTypes.length > 1) ...[
-            const SizedBox(height: 4),
             RepaintBoundary(
-              child: Wrap(
-                spacing: 6,
-                runSpacing: 4,
-                children: [
-                  _TypeChip(
-                    label: l10n.commonAll,
-                    color: Theme.of(context).colorScheme.outline,
-                    selected: _filter == null,
-                    onTap: () => setState(() => _filter = null),
-                  ),
-                  ...presentTypes.map((type) => _TypeChip(
-                        label: type.label(l10n),
-                        color: _eventTypeColor(type, context),
-                        selected: _filter == type,
-                        onTap: () => setState(
-                            () => _filter = _filter == type ? null : type),
-                      )),
-                ],
+              child: EventTypeFilterBar(
+                types: presentTypes,
+                selected: _filter,
+                onChanged: (t) => setState(() => _filter = t),
+                padding: const EdgeInsets.symmetric(horizontal: AppTheme.screenGutter),
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 6),
           ],
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppTheme.screenGutter),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Overdue first – they need attention
+                if (overdue.isNotEmpty) ...[
+                  _SectionHeader(
+                    title: l10n.eventsOverdue,
+                    color: AppColors.of(context).dangerFg,
+                  ),
+                  ...overdue
+                      .map((e) => AppEventTile(event: e, showPhoto: false)),
+                ],
 
-          // Zaplanowane wydarzenia
-          if (upcoming.isNotEmpty) ...[
-            _SectionHeader(
-              icon: Icons.event_outlined,
-              title: l10n.eventsUpcoming,
-              color: Theme.of(context).colorScheme.primary,
-            ),
-            const SizedBox(height: 8),
-            ...upcoming.map((e) => AppEventTile(event: e, showPhoto: false)),
-            const SizedBox(height: 20),
-          ],
+                // Scheduled events
+                if (upcoming.isNotEmpty) ...[
+                  _SectionHeader(
+                    title: l10n.eventsUpcoming,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  ...upcoming
+                      .map((e) => AppEventTile(event: e, showPhoto: false)),
+                ],
 
-          // Zaległe powtarzalne
-          if (overdue.isNotEmpty) ...[
-            _SectionHeader(
-              icon: Icons.warning_amber_outlined,
-              title: l10n.eventsOverdue,
-              color: Theme.of(context).colorScheme.error,
+                // Past / done
+                if (past.isNotEmpty) ...[
+                  _SectionHeader(
+                    title: l10n.eventsPast,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  ...past.map((e) =>
+                      AppEventTile(event: e, showPhoto: false, muted: true)),
+                ],
+              ],
             ),
-            const SizedBox(height: 8),
-            ...overdue.map((e) => AppEventTile(event: e, showPhoto: false)),
-            const SizedBox(height: 20),
-          ],
-
-          // Przeszłe / wykonane
-          if (past.isNotEmpty) ...[
-            _SectionHeader(
-              icon: Icons.history,
-              title: l10n.eventsPast,
-              color: Theme.of(context).colorScheme.outline,
-            ),
-            const SizedBox(height: 8),
-            ...past.map((e) => AppEventTile(event: e, showPhoto: false, muted: true)),
-          ],
+          ),
 
           if (filtered.isEmpty)
             ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 200),
               child: Center(
                 child: Text(
-                  l10n.eventsEmpty,
+                  l10n.petEventsEmpty,
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                         color: Theme.of(context).colorScheme.outline,
@@ -562,139 +861,93 @@ class _EventsTabState extends ConsumerState<_EventsTab> {
 
 // ── Shared helpers ────────────────────────────────────────────────────────────
 
-Color _eventTypeColor(EventType type, BuildContext context) => type.color;
-
-class _TypeChip extends StatelessWidget {
-  const _TypeChip({
-    required this.label,
-    required this.color,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final Color color;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        decoration: BoxDecoration(
-          color: selected ? color.withValues(alpha: 0.15) : Colors.transparent,
-          border: Border.all(
-            color: selected ? color : Theme.of(context).colorScheme.outlineVariant,
-            width: selected ? 1.5 : 1,
-          ),
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Text(
-          label,
-          style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                color: selected ? color : Theme.of(context).colorScheme.outline,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
-              ),
-        ),
-      ),
-    );
-  }
-}
-
 class _SectionHeader extends StatelessWidget {
-  const _SectionHeader(
-      {required this.icon, required this.title, required this.color});
-  final IconData icon;
+  const _SectionHeader({required this.title, required this.color});
   final String title;
   final Color color;
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Icon(icon, size: 18, color: color),
-        const SizedBox(width: 8),
-        Text(
-          title,
-          style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                color: color,
-                fontWeight: FontWeight.bold,
-              ),
-        ),
-      ],
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 12, 4, 8),
+      child: Text(
+        title,
+        style: Theme.of(context).textTheme.labelLarge?.copyWith(
+              color: color,
+              fontWeight: FontWeight.w700,
+            ),
+      ),
     );
   }
 }
 
-class _InfoCell extends StatelessWidget {
-  const _InfoCell({required this.icon, required this.value, this.copyable = false});
-  final IconData icon;
-  final String value;
-  final bool copyable;
-
-  @override
-  Widget build(BuildContext context) => Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 16, color: const Color(0xFF7925B8)),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(value, style: Theme.of(context).textTheme.bodyMedium),
-          ),
-          if (copyable)
-            GestureDetector(
-              onTap: () {
-                final l10n = AppLocalizations.of(context);
-                Clipboard.setData(ClipboardData(text: value));
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(l10n.petCopied),
-                    duration: const Duration(seconds: 2),
-                    behavior: SnackBarBehavior.floating,
-                  ),
-                );
-              },
-              child: Padding(
-                padding: const EdgeInsets.only(left: 4),
-                child: Icon(
-                  Icons.copy_outlined,
-                  size: 16,
-                  color: Theme.of(context).colorScheme.outline,
-                ),
-              ),
-            ),
-        ],
-      );
-}
-
-class _CircleIconButton extends StatelessWidget {
-  const _CircleIconButton({required this.icon, required this.onPressed});
+/// 44 px rounded-square icon button on the soft accent (copy, open link).
+class _SquareIconButton extends StatelessWidget {
+  const _SquareIconButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+  });
 
   final IconData icon;
+  final String tooltip;
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onPressed,
-      child: Container(
-        width: 36,
-        height: 36,
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.9),
-          shape: BoxShape.circle,
+    final scheme = Theme.of(context).colorScheme;
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: scheme.primaryContainer,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onPressed,
+          child: SizedBox.square(
+            dimension: 44,
+            child: Icon(icon, size: 20, color: scheme.onPrimaryContainer),
+          ),
         ),
-        child: Icon(icon, size: 20, color: const Color(0xFF1A0630)),
+      ),
+    );
+  }
+}
+
+/// White round button over the photo.
+class _CircleIconButton extends StatelessWidget {
+  const _CircleIconButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: Colors.white.withValues(alpha: 0.92),
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onPressed,
+          child: SizedBox.square(
+            dimension: 44,
+            child: Icon(icon, size: 22, color: AppTheme.ink),
+          ),
+        ),
       ),
     );
   }
 }
 
 
-// ── Dialog udostępniania zwierzaka ────────────────────────────────────────────
+// ── Pet sharing dialog ────────────────────────────────────────────
 
 class _SharePetDialog extends ConsumerStatefulWidget {
   const _SharePetDialog({required this.pet});
@@ -708,6 +961,23 @@ class _SharePetDialogState extends ConsumerState<_SharePetDialog> {
   final _emailCtrl = TextEditingController();
   final _formKey = GlobalKey<FormState>();
   bool _loading = false;
+  late int _pendingInvites = widget.pet.invitedIds.length;
+
+  /// Withdraws pending invitations (e.g. sent to a wrong address).
+  Future<void> _cancelInvites() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final error = AppLocalizations.of(context).commonError;
+    try {
+      await ref.read(petRepositoryProvider).cancelInvites(widget.pet.id);
+      if (mounted) setState(() => _pendingInvites = 0);
+    } catch (e) {
+      debugPrint('cancelInvites failed: $e');
+      messenger.showSnackBar(SnackBar(
+        content: Text(error),
+        behavior: SnackBarBehavior.floating,
+      ));
+    }
+  }
 
   @override
   void dispose() {
@@ -719,20 +989,33 @@ class _SharePetDialogState extends ConsumerState<_SharePetDialog> {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _loading = true);
 
+    final messenger = ScaffoldMessenger.of(context);
+    final l10n = AppLocalizations.of(context);
     try {
       await ref
           .read(petRepositoryProvider)
           .sharePet(widget.pet.id, _emailCtrl.text.trim());
-    } finally {
+    } catch (e) {
+      // Previously the exception escaped (try/finally only): the spinner
+      // stopped, the dialog stayed open and nothing told the user it failed.
+      debugPrint('sharePet failed: $e');
       if (mounted) setState(() => _loading = false);
+      // The invitePetCoOwner function rate-limits invitations per user.
+      final tooMany = e is FirebaseException && e.code == 'resource-exhausted';
+      messenger.showSnackBar(SnackBar(
+        content: Text(tooMany ? l10n.petShareTooMany : l10n.commonError),
+        behavior: SnackBarBehavior.floating,
+      ));
+      return;
     }
 
     if (!mounted) return;
+    setState(() => _loading = false);
     Navigator.of(context).pop();
 
-    ScaffoldMessenger.of(context).showSnackBar(
+    messenger.showSnackBar(
       SnackBar(
-        content: Text(AppLocalizations.of(context).petSharedSuccess),
+        content: Text(l10n.petSharedSuccess),
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 3),
       ),
@@ -744,32 +1027,51 @@ class _SharePetDialogState extends ConsumerState<_SharePetDialog> {
     final l10n = AppLocalizations.of(context);
 
     return AlertDialog(
-      title: Row(
-        children: [
-          const Icon(Icons.person_add_outlined, size: 22),
-          const SizedBox(width: 10),
-          Text(l10n.petShareTitle),
-        ],
-      ),
+      title: Text(l10n.petShareTitle),
       content: Form(
         key: _formKey,
-        child: TextFormField(
-          controller: _emailCtrl,
-          autofocus: true,
-          keyboardType: TextInputType.emailAddress,
-          decoration: InputDecoration(
-            labelText: l10n.authEmail,
-            prefixIcon: const Icon(Icons.email_outlined),
-          ),
-          validator: (v) {
-            if (v == null || v.trim().isEmpty) {
-              return l10n.petShareEmailRequired;
-            }
-            if (!RegExp(r'^[^@]+@[^@]+\.[^@]+').hasMatch(v.trim())) {
-              return l10n.authErrorInvalidEmail;
-            }
-            return null;
-          },
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // What happens next – the invitee needs an account and must accept.
+            Text(l10n.petShareHint,
+                style: Theme.of(context).textTheme.bodySmall),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _emailCtrl,
+              autofocus: true,
+              keyboardType: TextInputType.emailAddress,
+              decoration: InputDecoration(
+                labelText: l10n.authEmail,
+                prefixIcon: const Icon(Icons.email_outlined),
+              ),
+              validator: (v) {
+                if (v == null || v.trim().isEmpty) {
+                  return l10n.petShareEmailRequired;
+                }
+                if (!RegExp(r'^[^@]+@[^@]+\.[^@]+').hasMatch(v.trim())) {
+                  return l10n.authErrorInvalidEmail;
+                }
+                return null;
+              },
+            ),
+            if (_pendingInvites > 0) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(l10n.petPendingInvites(_pendingInvites),
+                        style: Theme.of(context).textTheme.bodySmall),
+                  ),
+                  TextButton(
+                    onPressed: _cancelInvites,
+                    child: Text(l10n.petCancelInvites),
+                  ),
+                ],
+              ),
+            ],
+          ],
         ),
       ),
       actions: [
@@ -781,6 +1083,123 @@ class _SharePetDialogState extends ConsumerState<_SharePetDialog> {
           onAction: _submit,
         ),
       ],
+    );
+  }
+}
+
+
+/// Shown instead of the pet when the user has no access to it.
+class _PetUnavailable extends StatelessWidget {
+  const _PetUnavailable();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Scaffold(
+      appBar: const GradientAppBar(),
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.pets_rounded,
+                  size: 48, color: theme.colorScheme.onSurfaceVariant),
+              const SizedBox(height: 12),
+              Text(
+                AppLocalizations.of(context).petUnavailable,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodyLarge
+                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The pet opened by someone who is invited but has not accepted yet (e.g.
+/// from the invite notification): the invite with accept / decline.
+class _PendingInvite extends ConsumerStatefulWidget {
+  const _PendingInvite({required this.pet, required this.uid});
+
+  final Pet pet;
+  final String uid;
+
+  @override
+  ConsumerState<_PendingInvite> createState() => _PendingInviteState();
+}
+
+class _PendingInviteState extends ConsumerState<_PendingInvite> {
+  bool _busy = false;
+
+  Future<void> _respond({required bool accept}) async {
+    final l10n = AppLocalizations.of(context);
+    final repo = ref.read(petRepositoryProvider);
+    setState(() => _busy = true);
+    try {
+      if (accept) {
+        // The pet stream then delivers the pet with us in ownerIds and the
+        // screen switches to the normal pet view by itself.
+        await repo.acceptInvite(widget.pet.id);
+      } else {
+        await repo.declineInvite(widget.pet.id);
+        if (mounted) context.pop();
+      }
+    } catch (e) {
+      debugPrint('Invite response failed: $e');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(l10n.commonError),
+        behavior: SnackBarBehavior.floating,
+      ));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    final inviter = widget.pet.inviters[widget.uid];
+    return Scaffold(
+      appBar: GradientAppBar(title: Text(l10n.petInviteTitle)),
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(AppTheme.screenGutter),
+          child: Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surface,
+              borderRadius: BorderRadius.circular(24),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                EmphasizedText(
+                  value: widget.pet.name,
+                  text: (name) => inviter != null && inviter.isNotEmpty
+                      ? l10n.petInviteBodyFrom(inviter, name)
+                      : l10n.petInviteBody(name),
+                  style: theme.textTheme.bodyLarge,
+                ),
+                const SizedBox(height: 20),
+                DialogActions(
+                  cancelLabel: l10n.petInviteReject,
+                  actionLabel: l10n.petInviteAccept,
+                  loading: _busy,
+                  onCancel: () => _respond(accept: false),
+                  onAction: () => _respond(accept: true),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

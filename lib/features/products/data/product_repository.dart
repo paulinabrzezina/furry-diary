@@ -1,5 +1,4 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:uuid/uuid.dart';
 
@@ -15,32 +14,37 @@ part 'product_repository.g.dart';
 ProductRepository productRepository(ProductRepositoryRef ref) =>
     ProductRepository();
 
-/// Produkty dla danego typu zdarzenia — stream dla autocomplete.
+/// Products for a given event type – stream for autocomplete.
 final productsByTypeProvider =
     StreamProvider.autoDispose.family<List<ProductEntry>, EventType>(
   (ref, type) => ref.watch(productRepositoryProvider).watchByType(type),
 );
 
-/// Wspólna baza preparatów dla leczenia i odrobaczania.
+/// Shared product database for medication and deworming.
 final sharedMedicationProductsProvider =
     StreamProvider.autoDispose<List<ProductEntry>>(
   (ref) => ref.watch(productRepositoryProvider).watchShared(),
 );
 
 class ProductRepository implements IProductRepository {
-  final _firestore = FirebaseFirestore.instance;
+  ProductRepository({FirebaseFirestore? firestore})
+      : _firestore = firestore ?? FirebaseFirestore.instance;
+
+  final FirebaseFirestore _firestore;
   final _uuid = const Uuid();
 
   CollectionReference<Map<String, dynamic>> get _col =>
       _firestore.collection(AppConstants.productsCollection);
 
+  @override
   Stream<List<ProductEntry>> watchByType(EventType type) => _col
       .where('type', isEqualTo: type.name)
       .orderBy('name')
       .snapshots()
       .map((s) => s.docs.map(ProductEntry.fromFirestore).toList());
 
-  /// Preparaty leczenia i odrobaczania — wspólna pula, sortowana po stronie klienta.
+  /// Medication and deworming products – shared pool, sorted client-side.
+  @override
   Stream<List<ProductEntry>> watchShared() => _col
       .where('type', whereIn: [
         EventType.medication.name,
@@ -53,11 +57,13 @@ class ProductRepository implements IProductRepository {
         return list;
       });
 
+  @override
   Stream<List<ProductEntry>> watchAll() => _col
       .orderBy('type')
       .snapshots()
       .map((s) => s.docs.map(ProductEntry.fromFirestore).toList());
 
+  @override
   Future<void> addProduct({
     required String name,
     required EventType type,
@@ -73,8 +79,10 @@ class ProductRepository implements IProductRepository {
         ).toFirestore());
   }
 
+  @override
   Future<void> deleteProduct(String id) => _col.doc(id).delete();
 
+  @override
   Future<void> updateProduct(ProductEntry product) =>
       _col.doc(product.id).update({
         'name': product.name.trim(),

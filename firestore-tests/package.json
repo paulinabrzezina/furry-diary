@@ -1,0 +1,13 @@
+{
+  "name": "firestore-tests",
+  "description": "Testy reguł bezpieczeństwa Firestore (emulator + node:test)",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^4.0.1",
+    "firebase": "^11.3.0"
+  }
+}
