@@ -15,6 +15,7 @@ import 'core/theme/app_theme.dart';
 import 'features/admin/data/admin_providers.dart';
 import 'features/auth/data/user_repository.dart';
 import 'features/events/data/reminder_sync.dart';
+import 'features/pets/data/pet_photo_queue.dart';
 import 'l10n/app_localizations.dart';
 
 /// The app's current versionCode – set in main() from PackageInfo.
@@ -164,7 +165,10 @@ class _FurryDiaryAppState extends ConsumerState<FurryDiaryApp>
     // Re-sync reminders on resume: data changes trigger a sync, but time
     // passing doesn't – after a series reminder fires, the next occurrence
     // must be scheduled even if nothing changed in Firestore.
-    if (state == AppLifecycleState.resumed) ref.invalidate(reminderSyncProvider);
+    if (state != AppLifecycleState.resumed) return;
+    ref.invalidate(reminderSyncProvider);
+    // The connection may be back – upload photos picked offline.
+    ref.read(petPhotoQueueProvider.notifier).retryNow();
   }
 
   @override
@@ -226,6 +230,10 @@ class _FurryDiaryAppState extends ConsumerState<FurryDiaryApp>
     // Local reminders: keep this device's schedule in sync with the events of
     // all visible pets (own and co-owned); cleared on sign-out.
     ref.listen(reminderSyncProvider, (_, __) {});
+
+    // Pet photos picked offline: uploaded in the background, also after a
+    // restart (the queue is persisted).
+    ref.listen(petPhotoQueueProvider, (_, __) {});
 
     return MaterialApp.router(
       title: 'FurryDiary',

@@ -7,6 +7,8 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/services/error_reporter.dart';
+import '../../../core/utils/network_error.dart';
 import '../../../core/utils/input_sanitizer.dart';
 import '../../../core/utils/save_with_timeout.dart';
 import '../../../l10n/app_localizations.dart';
@@ -265,13 +267,13 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
             .catchError((_) => false);
       }
       if (mounted) context.pop();
-    } catch (e) {
+    } catch (e, st) {
       // Used to escape unhandled (no message) – e.g. a pet the user no
       // longer owns, or a rules rejection.
-      debugPrint('event save failed: $e');
+      reportError(e, st, 'event save failed');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(l10n.commonError),
+          content: Text(errorMessage(l10n, e)),
           behavior: SnackBarBehavior.floating,
         ));
       }
@@ -350,11 +352,11 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
     try {
       await saveWithTimeout(delete());
       if (mounted) context.pop();
-    } catch (e) {
-      debugPrint('event delete failed: $e');
+    } catch (e, st) {
+      reportError(e, st, 'event delete failed');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(l10n.commonError),
+          content: Text(errorMessage(l10n, e)),
           behavior: SnackBarBehavior.floating,
         ));
       }

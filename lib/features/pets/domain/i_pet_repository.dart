@@ -8,6 +8,7 @@ abstract class IPetRepository {
   Stream<List<Pet>> watchPendingInvites();
 
   Future<Pet> addPet({
+    String? id,
     required String name,
     required PetSpecies species,
     String? photoUrl,

@@ -334,6 +334,8 @@ GoRouter appRouter(AppRouterRef ref) {
           EventDetailScreen(
             eventId: state.pathParameters['eventId']!,
             event: state.extra as PetEvent?,
+            occurrenceAt:
+                DateTime.tryParse(state.uri.queryParameters['at'] ?? ''),
           ),
         ),
       ),

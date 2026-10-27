@@ -1,7 +1,7 @@
 name: furry_diary
 description: Aplikacja do monitorowania zdrowia zwierząt domowych.
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.0.0+2
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
@@ -54,6 +54,8 @@ dependencies:
   firebase_app_check: ^0.3.2+10
   url_launcher: ^6.3.2
   package_info_plus: ^8.0.0
+  firebase_crashlytics: ^4.3.10
+  path_provider: ^2.1.5
 
 dev_dependencies:
   flutter_test:

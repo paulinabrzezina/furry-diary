@@ -7,6 +7,7 @@ plugins {
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
     id("com.google.gms.google-services")
+    id("com.google.firebase.crashlytics")
 }
 
 val keystoreProperties = Properties()
@@ -41,7 +42,7 @@ android {
 
     defaultConfig {
         applicationId = "pl.furrydiary.app"
-        minSdk = 23
+        minSdk = 24
         // Google Play requires API 36 for new apps and updates since 31.08.2026.
         targetSdk = 36
         versionCode = flutter.versionCode

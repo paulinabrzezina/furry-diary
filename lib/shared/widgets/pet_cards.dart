@@ -1,5 +1,5 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 
@@ -8,6 +8,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/date_utils.dart';
 import '../../features/pets/domain/pet_model.dart';
 import '../../l10n/app_localizations.dart';
+import 'pet_photo.dart';
 
 void _openPet(BuildContext context, Pet pet) =>
     context.push(AppRoutes.petDetail.replaceFirst(':petId', pet.id));
@@ -23,25 +24,19 @@ String? petShortAge(Pet pet, AppLocalizations l10n) {
 }
 
 /// The pet's photo, or its species artwork on the species gradient.
-class PetPicture extends StatelessWidget {
+class PetPicture extends ConsumerWidget {
   const PetPicture({super.key, required this.pet, this.iconSize = 56});
 
   final Pet pet;
   final double iconSize;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final fallback = DecoratedBox(
       decoration: BoxDecoration(gradient: pet.species.gradient),
     );
-    if (pet.photoUrl != null) {
-      return CachedNetworkImage(
-        imageUrl: pet.photoUrl!,
-        fit: BoxFit.cover,
-        filterQuality: FilterQuality.medium,
-        placeholder: (_, __) => fallback,
-        errorWidget: (_, __, ___) => fallback,
-      );
+    if (petPhotoImage(ref, pet) != null) {
+      return PetPhoto(pet: pet, placeholder: fallback);
     }
     final svg = pet.species.svgAsset;
     return DecoratedBox(

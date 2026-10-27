@@ -1,22 +1,21 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../features/pets/domain/pet_model.dart';
+import 'pet_photo.dart';
 
-class PetAvatar extends StatelessWidget {
+class PetAvatar extends ConsumerWidget {
   const PetAvatar({super.key, required this.pet, this.radius = 28});
 
   final Pet pet;
   final double radius;
 
   @override
-  Widget build(BuildContext context) {
-    if (pet.photoUrl != null) {
-      return CircleAvatar(
-        radius: radius,
-        backgroundImage: CachedNetworkImageProvider(pet.photoUrl!),
-      );
+  Widget build(BuildContext context, WidgetRef ref) {
+    final photo = petPhotoImage(ref, pet);
+    if (photo != null) {
+      return CircleAvatar(radius: radius, backgroundImage: photo);
     }
 
     final svgAsset = pet.species.svgAsset;

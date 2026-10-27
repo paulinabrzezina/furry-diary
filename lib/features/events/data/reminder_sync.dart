@@ -18,6 +18,7 @@ class ReminderSpec {
     required this.title,
     required this.body,
     required this.at,
+    this.occurrence,
   });
 
   final int id;
@@ -26,6 +27,15 @@ class ReminderSpec {
   final String body;
   final DateTime at;
 
+  /// The series occurrence this reminder is for (null for regular events) –
+  /// the tap opens that occurrence, not the bare template.
+  final DateTime? occurrence;
+
+  /// Route opened by tapping the notification.
+  String get route => occurrence == null
+      ? '/events/$eventId'
+      : '/events/$eventId?at=${Uri.encodeQueryComponent(occurrence!.toIso8601String())}';
+
   @override
   bool operator ==(Object other) =>
       other is ReminderSpec &&
@@ -33,10 +43,11 @@ class ReminderSpec {
       other.eventId == eventId &&
       other.title == title &&
       other.body == body &&
-      other.at == at;
+      other.at == at &&
+      other.occurrence == occurrence;
 
   @override
-  int get hashCode => Object.hash(id, eventId, title, body, at);
+  int get hashCode => Object.hash(id, eventId, title, body, at, occurrence);
 }
 
 /// Notification ID for an event/template – the same formula the repository
@@ -62,7 +73,8 @@ List<ReminderSpec> computeReminders({
   final petNames = {for (final p in pets) p.id: p.name};
   final timeFormat = DateFormat.Hm();
 
-  ReminderSpec spec(PetEvent e, DateTime occurrence, DateTime at) {
+  ReminderSpec spec(PetEvent e, DateTime occurrence, DateTime at,
+      {bool series = false}) {
     final time = timeFormat.format(occurrence);
     final petName = e.petId != null ? petNames[e.petId] : null;
     return ReminderSpec(
@@ -71,6 +83,7 @@ List<ReminderSpec> computeReminders({
       title: e.title,
       body: petName != null ? '$petName · $time' : time,
       at: at,
+      occurrence: series ? occurrence : null,
     );
   }
 
@@ -92,7 +105,7 @@ List<ReminderSpec> computeReminders({
       from: now.add(lead).add(const Duration(microseconds: 1)),
       exceptions: [...t.recurrenceExceptions, ...t.recurrenceCompletions],
     );
-    if (next != null) result.add(spec(t, next, next.subtract(lead)));
+    if (next != null) result.add(spec(t, next, next.subtract(lead), series: true));
   }
 
   result.sort((a, b) => a.at.compareTo(b.at));
@@ -184,7 +197,7 @@ class ReminderSync {
           title: r.title,
           body: r.body,
           scheduledAt: r.at,
-          payload: '/events/${r.eventId}',
+          payload: r.route,
           promptForPermission: false,
         );
         _scheduled[r.id] = r;

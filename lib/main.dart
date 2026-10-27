@@ -3,6 +3,7 @@ import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
@@ -35,6 +36,26 @@ Future<void> _connectEmulators() async {
       .useFunctionsEmulator(host, 5001);
 }
 
+/// Sends uncaught errors to Crashlytics (caught ones go through
+/// `reportError`). Collection is off in debug and emulator runs, so only
+/// release builds – i.e. testers and users – report.
+Future<void> _setUpCrashlytics() async {
+  final crashlytics = FirebaseCrashlytics.instance;
+  await crashlytics.setCrashlyticsCollectionEnabled(!kDebugMode);
+  if (kDebugMode) return;
+
+  FlutterError.onError = crashlytics.recordFlutterFatalError;
+  PlatformDispatcher.instance.onError = (error, stack) {
+    crashlytics.recordError(error, stack, fatal: true);
+    return true;
+  };
+  // Tie reports to the signed-in account (pseudonymous uid only), so a
+  // tester's report can be matched to their issues in the console.
+  FirebaseAuth.instance.authStateChanges().listen((user) {
+    crashlytics.setUserIdentifier(user?.uid ?? '');
+  });
+}
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
@@ -56,6 +77,8 @@ void main() async {
       androidProvider: kDebugMode ? AndroidProvider.debug : AndroidProvider.playIntegrity,
     );
   }
+
+  await _setUpCrashlytics();
 
   await NotificationService.instance.initialize();
 

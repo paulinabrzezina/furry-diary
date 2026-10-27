@@ -9,6 +9,7 @@ import '../../../shared/widgets/dialog_actions.dart';
 import '../../../shared/widgets/gradient_button.dart';
 
 import '../../../core/router/app_router.dart';
+import '../../../core/utils/network_error.dart';
 import '../../../l10n/app_localizations.dart';
 import '../data/auth_repository.dart';
 import '../../../core/theme/app_theme.dart';
@@ -122,6 +123,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       _clearLockState().ignore();
     } on FirebaseAuthException catch (e) {
       if (!mounted) return;
+      debugPrint('sign-in failed: [${e.code}] ${e.message}');
+      // Offline isn't a wrong password – it must not count towards the lock.
+      if (isNetworkError(e)) {
+        setState(() => _errorMessage = l10n.commonNoConnection);
+        return;
+      }
       _recordFailure();
       setState(() {
         _errorMessage = _isLocked
@@ -136,8 +143,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 _ => l10n.authErrorGeneric,
               };
       });
-    } catch (_) {
-      if (mounted) setState(() => _errorMessage = l10n.authErrorGeneric);
+    } catch (e) {
+      debugPrint('sign-in failed: $e');
+      if (mounted) {
+        setState(() => _errorMessage = isNetworkError(e)
+            ? l10n.commonNoConnection
+            : l10n.authErrorGeneric);
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -155,7 +167,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       if (!mounted) return;
       // TODO: remove after diagnosis
       final detail = e is FirebaseAuthException ? '[${e.code}] ${e.message}' : e.toString();
-      setState(() => _errorMessage = detail);
+      setState(() => _errorMessage = isNetworkError(e)
+          ? AppLocalizations.of(context).commonNoConnection
+          : detail);
     } finally {
       if (mounted) setState(() => _googleLoading = false);
     }

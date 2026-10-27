@@ -45,3 +45,6 @@ firebase-debug.log
 
 # Local Claude Code settings (may contain machine-specific commands/secrets)
 .claude/settings.local.json
+
+# Internal notes (not for the public repo)
+docs/

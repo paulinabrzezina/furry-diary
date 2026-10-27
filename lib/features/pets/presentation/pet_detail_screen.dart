@@ -5,16 +5,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/providers/auth_provider.dart';
+import '../../../core/services/error_reporter.dart';
+import '../../../core/utils/network_error.dart';
 import '../../../core/providers/locale_provider.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/utils/date_utils.dart';
 import '../../../l10n/app_localizations.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../shared/widgets/error_view.dart';
 import '../../../shared/widgets/filter_pills.dart';
+import '../../../shared/widgets/pet_photo.dart';
 import '../../../shared/widgets/gradient_app_bar.dart';
 import '../../../shared/widgets/gradient_button.dart';
 import '../../../shared/widgets/dialog_actions.dart';
@@ -583,38 +585,35 @@ class _PetPhoto extends StatelessWidget {
       clipBehavior: Clip.none,
       children: [
         SizedBox.expand(
-          child: pet.photoUrl != null
-              ? CachedNetworkImage(
-                  imageUrl: pet.photoUrl!,
-                  fit: BoxFit.cover,
-                  filterQuality: FilterQuality.medium,
-                )
-              : DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: pet.species.gradient,
-                  ),
-                  child: Align(
-                    alignment: const Alignment(0, 0.4),
-                    child: pet.species.svgAsset != null
-                        ? SvgPicture.asset(
-                            pet.species.svgAsset!,
-                            width: 128,
-                            height: 128,
-                            colorFilter: const ColorFilter.mode(
-                              Colors.white,
-                              BlendMode.srcIn,
-                            ),
-                          )
-                        : Text(
-                            initials,
-                            style: const TextStyle(
-                              fontSize: 72,
-                              fontWeight: FontWeight.w600,
-                              color: Colors.white,
-                            ),
-                          ),
-                  ),
-                ),
+          child: PetPhoto(
+            pet: pet,
+            placeholder: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: pet.species.gradient,
+              ),
+              child: Align(
+                alignment: const Alignment(0, 0.4),
+                child: pet.species.svgAsset != null
+                    ? SvgPicture.asset(
+                        pet.species.svgAsset!,
+                        width: 128,
+                        height: 128,
+                        colorFilter: const ColorFilter.mode(
+                          Colors.white,
+                          BlendMode.srcIn,
+                        ),
+                      )
+                    : Text(
+                        initials,
+                        style: const TextStyle(
+                          fontSize: 72,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                        ),
+                      ),
+              ),
+            ),
+          ),
         ),
         Positioned(
           bottom: 0,
@@ -966,14 +965,14 @@ class _SharePetDialogState extends ConsumerState<_SharePetDialog> {
   /// Withdraws pending invitations (e.g. sent to a wrong address).
   Future<void> _cancelInvites() async {
     final messenger = ScaffoldMessenger.of(context);
-    final error = AppLocalizations.of(context).commonError;
+    final l10n = AppLocalizations.of(context);
     try {
       await ref.read(petRepositoryProvider).cancelInvites(widget.pet.id);
       if (mounted) setState(() => _pendingInvites = 0);
-    } catch (e) {
-      debugPrint('cancelInvites failed: $e');
+    } catch (e, st) {
+      reportError(e, st, 'cancelInvites failed');
       messenger.showSnackBar(SnackBar(
-        content: Text(error),
+        content: Text(errorMessage(l10n, e)),
         behavior: SnackBarBehavior.floating,
       ));
     }
@@ -995,15 +994,15 @@ class _SharePetDialogState extends ConsumerState<_SharePetDialog> {
       await ref
           .read(petRepositoryProvider)
           .sharePet(widget.pet.id, _emailCtrl.text.trim());
-    } catch (e) {
+    } catch (e, st) {
       // Previously the exception escaped (try/finally only): the spinner
       // stopped, the dialog stayed open and nothing told the user it failed.
-      debugPrint('sharePet failed: $e');
+      reportError(e, st, 'sharePet failed');
       if (mounted) setState(() => _loading = false);
       // The invitePetCoOwner function rate-limits invitations per user.
       final tooMany = e is FirebaseException && e.code == 'resource-exhausted';
       messenger.showSnackBar(SnackBar(
-        content: Text(tooMany ? l10n.petShareTooMany : l10n.commonError),
+        content: Text(tooMany ? l10n.petShareTooMany : errorMessage(l10n, e)),
         behavior: SnackBarBehavior.floating,
       ));
       return;
@@ -1148,11 +1147,11 @@ class _PendingInviteState extends ConsumerState<_PendingInvite> {
         await repo.declineInvite(widget.pet.id);
         if (mounted) context.pop();
       }
-    } catch (e) {
-      debugPrint('Invite response failed: $e');
+    } catch (e, st) {
+      reportError(e, st, 'Invite response failed');
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(l10n.commonError),
+        content: Text(errorMessage(l10n, e)),
         behavior: SnackBarBehavior.floating,
       ));
     } finally {

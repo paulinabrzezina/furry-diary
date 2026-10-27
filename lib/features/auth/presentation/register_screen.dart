@@ -51,6 +51,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
         _errorMessage = switch (e.code) {
           'invalid-email' => l10n.authErrorInvalidEmail,
           'weak-password' => l10n.authErrorWeakPassword,
+          'network-request-failed' => l10n.commonNoConnection,
           _ => l10n.authErrorGeneric,
         };
       });

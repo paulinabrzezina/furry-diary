@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../services/error_reporter.dart';
+import '../utils/network_error.dart';
 import '../providers/auth_provider.dart';
 import '../../features/events/data/calendar_providers.dart';
 import '../../features/pets/data/pet_repository.dart';
@@ -112,14 +114,14 @@ class _MainShellState extends ConsumerState<MainShell> {
       } else if (accepted == false) {
         await repo.declineInvite(pet.id);
       }
-    } catch (e) {
+    } catch (e, st) {
       // Used to be swallowed silently – the user thought they had joined.
-      debugPrint('Invite response failed: $e');
+      reportError(e, st, 'Invite response failed');
       failed = true;
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(l10n.commonError),
+            content: Text(errorMessage(l10n, e)),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -234,7 +236,7 @@ class _FloatingNavBar extends StatelessWidget {
       child: SafeArea(
         top: false,
         child: Container(
-          height: 68,
+          height: 60,
           padding: const EdgeInsets.symmetric(
               horizontal: AppTheme.screenGutter),
           child: Row(
@@ -269,8 +271,8 @@ class _AddButton extends StatelessWidget {
         child: GestureDetector(
           onTap: onTap,
           child: Container(
-            width: 56,
-            height: 56,
+            width: 50,
+            height: 50,
             decoration: BoxDecoration(
               gradient: AppTheme.gradientAccent,
               shape: BoxShape.circle,
@@ -282,7 +284,7 @@ class _AddButton extends StatelessWidget {
                 ),
               ],
             ),
-            child: const Icon(Icons.add_rounded, color: Colors.white, size: 30),
+            child: const Icon(Icons.add_rounded, color: Colors.white, size: 28),
           ),
         ),
       ),

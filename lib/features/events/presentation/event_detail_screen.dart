@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/router/app_router.dart';
+import '../../../core/services/error_reporter.dart';
+import '../../../core/utils/network_error.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/date_utils.dart';
 import '../../../core/utils/save_with_timeout.dart';
@@ -14,16 +16,22 @@ import '../../../shared/widgets/pet_avatar.dart';
 import '../data/event_providers.dart';
 import '../data/event_repository.dart';
 import '../domain/event_model.dart';
+import '../domain/recurrence_config.dart';
 
 class EventDetailScreen extends ConsumerStatefulWidget {
   const EventDetailScreen({
     super.key,
     required this.eventId,
     this.event,
+    this.occurrenceAt,
   });
 
   final String eventId;
   final PetEvent? event;
+
+  /// Occurrence of a series template to show when there is no [event]
+  /// (a reminder tap passes it in the route's `at` query parameter).
+  final DateTime? occurrenceAt;
 
   @override
   ConsumerState<EventDetailScreen> createState() => _EventDetailScreenState();
@@ -31,6 +39,25 @@ class EventDetailScreen extends ConsumerStatefulWidget {
 
 class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
   bool _deleting = false;
+
+  /// Occurrence picked for a template opened without `at` (reminders
+  /// scheduled before the parameter existed). Kept once picked, so marking it
+  /// done doesn't jump the screen to the next occurrence.
+  DateTime? _fallbackOccurrence;
+
+  /// The occurrence a bare series template stands for, or null when [e] is
+  /// not a series template.
+  DateTime? _templateOccurrence(PetEvent e) {
+    final rec = e.recurrence;
+    if (!e.isTemplate || rec == null) return null;
+    if (widget.occurrenceAt != null) return widget.occurrenceAt;
+    final now = DateTime.now();
+    return _fallbackOccurrence ??= rec.nextOccurrenceFrom(
+      templateDateTime: e.dateTime,
+      from: DateTime(now.year, now.month, now.day),
+      exceptions: [...e.recurrenceExceptions, ...e.recurrenceCompletions],
+    );
+  }
 
   /// Shared delete confirmation – the same modal for events, series and occurrences.
   Future<bool> _confirmDeletion() async {
@@ -94,11 +121,11 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
     final l10n = AppLocalizations.of(context);
     try {
       await saveWithTimeout(save());
-    } catch (err) {
-      debugPrint('event done-time save failed: $err');
+    } catch (err, st) {
+      reportError(err, st, 'event done-time save failed');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(l10n.commonError),
+          content: Text(errorMessage(l10n, err)),
           behavior: SnackBarBehavior.floating,
         ));
       }
@@ -115,11 +142,11 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
     try {
       await saveWithTimeout(delete());
       if (mounted) context.pop();
-    } catch (e) {
-      debugPrint('event delete failed: $e');
+    } catch (e, st) {
+      reportError(e, st, 'event delete failed');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(l10n.commonError),
+          content: Text(errorMessage(l10n, e)),
           behavior: SnackBarBehavior.floating,
         ));
       }
@@ -188,8 +215,8 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
           await ref
               .read(eventByIdProvider(e.templateId!).future)
               .timeout(const Duration(seconds: 10));
-    } catch (err) {
-      debugPrint('loading series template failed: $err');
+    } catch (err, st) {
+      reportError(err, st, 'loading series template failed');
     }
     if (!mounted) return;
     if (template == null) {
@@ -223,23 +250,39 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
     // For virtual occurrences widget.eventId = templateId → loadedEvent is the template.
     final loadedEvent = ref.watch(eventByIdProvider(widget.eventId)).valueOrNull;
 
+    // A series template opened without an occurrence (a reminder tap) stands
+    // for one occurrence: marking the template itself done never reached the
+    // calendar, which reads `recurrenceCompletions`.
+    final occurrence = widget.event?.isVirtual == true
+        ? widget.event!.dateTime
+        : widget.event == null && loadedEvent != null
+            ? _templateOccurrence(loadedEvent)
+            : null;
+
     final PetEvent? resolved;
-    if (widget.event?.isVirtual == true && loadedEvent != null) {
+    if (occurrence != null && loadedEvent != null) {
       // Virtual occurrence: the template's current data at the occurrence's
       // date. Series changes (e.g. removing recurrence) and the done state /
       // done time of this occurrence show up immediately.
-      final date = widget.event!.dateTime;
       final rec = loadedEvent.recurrence;
+      // Day-based series take the time of day from the template, so an
+      // edited time shows at once (the passed occurrence still has the old
+      // one). Hourly keys carry their own time and stay as they are.
+      final date = rec != null
+          ? RecurrenceConfig.dateTimeFromKey(
+                  rec.occurrenceKey(occurrence), loadedEvent.dateTime) ??
+              occurrence
+          : occurrence;
       final isDone = rec != null
           ? rec.keyListContains(loadedEvent.recurrenceCompletions, date)
-          : widget.event!.isDone;
+          : widget.event?.isDone ?? false;
       resolved = loadedEvent.copyWith(
         dateTime: date,
         isDone: isDone,
         doneAt: isDone && rec != null
             ? rec.doneAtFor(loadedEvent.recurrenceDoneAt, date)
             : null,
-        templateId: widget.event!.templateId,
+        templateId: widget.event?.templateId ?? loadedEvent.id,
         isTemplate: false,
       );
     } else if (widget.event?.isVirtual == true) {

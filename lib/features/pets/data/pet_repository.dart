@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -92,15 +94,19 @@ class PetRepository implements IPetRepository {
       _firestore.collection(AppConstants.weightsCollection);
 
   @override
-  Stream<List<Pet>> watchPets() => _collection
-      .where('ownerIds', arrayContains: _userId)
-      .snapshots()
+  Stream<List<Pet>> watchPets() => skipEmptyCachedStart(_collection
+          .where('ownerIds', arrayContains: _userId)
+          // lets the server-confirmed snapshot through even when it matches
+          // the cached one (see skipEmptyCachedStart)
+          .snapshots(includeMetadataChanges: true))
       .map((snap) {
         final pets = snap.docs.map(Pet.fromFirestore).toList();
         pets.sort(
             (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
         return pets;
-      });
+      })
+      // metadata-only changes (e.g. a write confirmed) map to an equal list
+      .distinct(listEquals);
 
   @override
   Stream<Pet?> watchPet(String petId) => _collection
@@ -110,6 +116,7 @@ class PetRepository implements IPetRepository {
 
   @override
   Future<Pet> addPet({
+    String? id,
     required String name,
     required PetSpecies species,
     String? photoUrl,
@@ -123,7 +130,7 @@ class PetRepository implements IPetRepository {
     String? registryLink,
     Map<String, dynamic> extraFields = const {},
   }) async {
-    final id = _uuid.v4();
+    id ??= _uuid.v4();
     final pet = Pet(
       id: id,
       userId: _userId,
@@ -317,4 +324,50 @@ class PetRepository implements IPetRepository {
       .snapshots()
       .map((snap) => snap.docs.map(Pet.fromFirestore).toList());
 
+}
+
+/// Holds back a leading empty snapshot served from the local cache.
+///
+/// After a reinstall the cache is empty, so the first snapshot was an empty
+/// list and the screens flashed "no pets" before the server answered. The
+/// held snapshot is released when a non-empty or server snapshot arrives, or
+/// after [wait] (offline), so a genuinely empty list still shows.
+@visibleForTesting
+Stream<QuerySnapshot<T>> skipEmptyCachedStart<T>(
+  Stream<QuerySnapshot<T>> source, {
+  Duration wait = const Duration(seconds: 4),
+}) {
+  late final StreamController<QuerySnapshot<T>> controller;
+  StreamSubscription<QuerySnapshot<T>>? sub;
+  Timer? timer;
+  var started = false;
+
+  void emit(QuerySnapshot<T> snap) {
+    timer?.cancel();
+    started = true;
+    controller.add(snap);
+  }
+
+  controller = StreamController<QuerySnapshot<T>>(
+    onListen: () {
+      sub = source.listen(
+        (snap) {
+          if (!started && snap.metadata.isFromCache && snap.docs.isEmpty) {
+            timer ??= Timer(wait, () => emit(snap));
+            return;
+          }
+          emit(snap);
+        },
+        onError: controller.addError,
+        onDone: controller.close,
+      );
+    },
+    onPause: () => sub?.pause(),
+    onResume: () => sub?.resume(),
+    onCancel: () {
+      timer?.cancel();
+      return sub?.cancel();
+    },
+  );
+  return controller.stream;
 }

@@ -5,14 +5,17 @@ import 'package:go_router/go_router.dart';
 import 'package:image_cropper/image_cropper.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../../core/router/app_router.dart';
+import '../../../core/services/error_reporter.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/input_sanitizer.dart';
+import '../../../core/utils/network_error.dart';
 import '../../../core/utils/save_with_timeout.dart';
-import '../../../core/services/storage_service.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../auth/data/auth_repository.dart';
+import '../data/pet_photo_queue.dart';
 import '../data/pet_providers.dart';
 import '../data/pet_repository.dart';
 import '../domain/pet_model.dart';
@@ -48,6 +51,9 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
   DateTime? _birthDate;
   String? _existingPhotoUrl;
   File? _newPhotoFile;
+
+  /// The user removed the photo (saved as none, a pending upload dropped).
+  bool _photoRemoved = false;
   bool _loading = false;
   bool _showValidationError = false;
   bool _populated = false;
@@ -152,7 +158,12 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
         ),
       ],
     );
-    if (cropped != null) setState(() => _newPhotoFile = File(cropped.path));
+    if (cropped != null) {
+      setState(() {
+        _newPhotoFile = File(cropped.path);
+        _photoRemoved = false;
+      });
+    }
   }
 
   /// Scans a QR code and inserts the raw content into the given field.
@@ -178,14 +189,9 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
       final repo = ref.read(petRepositoryProvider);
       final userId = ref.read(authRepositoryProvider).currentUser?.uid;
       if (userId == null) throw StateError('User not authenticated');
-
-      String? photoUrl = _existingPhotoUrl;
-      if (_newPhotoFile != null) {
-        photoUrl = await ref.read(storageServiceProvider).uploadPetPhoto(
-          userId: userId,
-          imageFile: _newPhotoFile!,
-        );
-      }
+      final photoQueue = ref.read(petPhotoQueueProvider.notifier);
+      // Known up front for a new pet too – the photo queue needs it.
+      final petId = widget.petId ?? const Uuid().v4();
 
       final name = InputSanitizer.sanitizeRequired(_nameCtrl.text, maxLength: 50);
       final breed = InputSanitizer.sanitize(_breedCtrl.text, maxLength: 50);
@@ -213,7 +219,9 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
           synced = await saveWithTimeout(repo.updatePet(current.copyWith(
             name: name,
             species: _species,
-            photoUrl: photoUrl,
+            // A new photo is set by the queue once uploaded; until then the
+            // latest URL stays (it may have changed since the form opened).
+            photoUrl: _photoRemoved ? null : current.photoUrl,
             birthDate: _birthDate,
             sex: _sex,
             breed: breed,
@@ -226,9 +234,9 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
         }
       } else {
         synced = await saveWithTimeout(repo.addPet(
+          id: petId,
           name: name,
           species: _species,
-          photoUrl: photoUrl,
           birthDate: _birthDate,
           sex: _sex,
           breed: breed,
@@ -240,20 +248,32 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
         ));
       }
 
+      // After the pet write: the queue skips photos of pets it can't find.
+      // Storage has no offline queue, so the photo uploads in the background.
+      final newPhoto = _newPhotoFile;
+      if (newPhoto != null) {
+        await photoQueue.enqueue(
+            petId: petId, userId: userId, source: newPhoto);
+      } else if (_photoRemoved) {
+        await photoQueue.remove(petId);
+      }
+
       if (!synced && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(l10n.commonSavedOffline),
+          content: Text(newPhoto != null
+              ? l10n.petPhotoPending
+              : l10n.commonSavedOffline),
           behavior: SnackBarBehavior.floating,
         ));
       }
       if (mounted) context.pop();
-    } catch (e) {
+    } catch (e, st) {
       // Used to escape unhandled: the spinner stopped but nothing told the
-      // user the save failed (e.g. photo upload timed out offline).
-      debugPrint('pet save failed: $e');
+      // user the save failed.
+      reportError(e, st, 'pet save failed');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(l10n.commonError),
+          content: Text(errorMessage(l10n, e)),
           behavior: SnackBarBehavior.floating,
         ));
       }
@@ -265,6 +285,18 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    // A photo still waiting for upload is newer than the saved URL.
+    final pendingPhoto = _isEditing && !_photoRemoved
+        ? ref.watch(petPhotoQueueProvider)[widget.petId]
+        : null;
+    ImageProvider? photo;
+    if (_newPhotoFile != null) {
+      photo = FileImage(_newPhotoFile!);
+    } else if (pendingPhoto != null) {
+      photo = FileImage(File(pendingPhoto));
+    } else if (_existingPhotoUrl != null) {
+      photo = NetworkImage(_existingPhotoUrl!);
+    }
 
     if (_isEditing) {
       ref.listen(petForEditProvider(widget.petId), (_, next) {
@@ -303,11 +335,7 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
             Center(
               child: _PhotoPicker(
                 species: _species,
-                image: _newPhotoFile != null
-                    ? FileImage(_newPhotoFile!) as ImageProvider
-                    : (_existingPhotoUrl != null
-                        ? NetworkImage(_existingPhotoUrl!)
-                        : null),
+                image: photo,
                 onTap: _pickPhoto,
               ),
             ),
@@ -328,7 +356,7 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
                 ),
                 // Removing saves the pet without a photo; the onPetPhotoChanged
                 // function then deletes the old file from Storage.
-                if (_newPhotoFile != null || _existingPhotoUrl != null) ...[
+                if (photo != null) ...[
                   const SizedBox(width: 8),
                   _SoftButton(
                     icon: Icons.delete_outline_rounded,
@@ -337,6 +365,7 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
                     onTap: () => setState(() {
                       _newPhotoFile = null;
                       _existingPhotoUrl = null;
+                      _photoRemoved = true;
                     }),
                   ),
                 ],

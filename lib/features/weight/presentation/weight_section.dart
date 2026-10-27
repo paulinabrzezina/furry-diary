@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/services/error_reporter.dart';
+import '../../../core/utils/network_error.dart';
 import '../../../core/utils/input_sanitizer.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../shared/widgets/dialog_actions.dart';
@@ -712,7 +714,7 @@ class _WeightSheetState extends ConsumerState<_WeightSheet> {
     final note = InputSanitizer.sanitize(_noteCtrl.text, maxLength: 200);
     final repo = ref.read(weightRepositoryProvider);
     final messenger = ScaffoldMessenger.of(context);
-    final error = AppLocalizations.of(context).commonError;
+    final l10n = AppLocalizations.of(context);
 
     // Not awaited: Firestore applies the write locally at once and finishes
     // it when online. Awaiting the server left the sheet spinning offline.
@@ -721,10 +723,10 @@ class _WeightSheetState extends ConsumerState<_WeightSheet> {
             id: widget.entry!.id, weight: weight, date: _date, note: note)
         : repo.addWeight(
             petId: widget.petId, weight: weight, date: _date, note: note);
-    write.catchError((Object e) {
-      debugPrint('weight save failed: $e');
+    write.catchError((Object e, StackTrace st) {
+      reportError(e, st, 'weight save failed');
       messenger.showSnackBar(SnackBar(
-        content: Text(error),
+        content: Text(errorMessage(l10n, e)),
         behavior: SnackBarBehavior.floating,
       ));
     });

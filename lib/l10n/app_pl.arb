@@ -16,6 +16,8 @@
   "commonLoading": "Ładowanie...",
   "commonError": "Wystąpił błąd",
   "commonSavedOffline": "Zapisano na urządzeniu – synchronizacja z serwerem w toku.",
+  "commonNoConnection": "Brak połączenia z internetem. Spróbuj ponownie, gdy będziesz online.",
+  "petPhotoPending": "Zapisano. Zdjęcie zostanie wysłane, gdy wróci internet.",
   "commonRetry": "Spróbuj ponownie",
   "commonClose": "Zamknij",
   "commonConfirmDelete": "Czy na pewno chcesz usunąć?",

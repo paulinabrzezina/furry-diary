@@ -1,10 +1,11 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/providers/locale_provider.dart';
+import '../../core/services/error_reporter.dart';
+import '../../core/utils/network_error.dart';
 import '../../core/router/app_router.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/date_utils.dart';
@@ -14,6 +15,7 @@ import '../../features/events/domain/event_model.dart';
 import '../../features/pets/data/pet_repository.dart';
 import '../../features/pets/domain/pet_model.dart';
 import '../../l10n/app_localizations.dart';
+import 'pet_photo.dart';
 
 final _tilePetProvider =
     StreamProvider.autoDispose.family<Pet?, String>((ref, petId) =>
@@ -211,11 +213,11 @@ class _DoneCheckboxState extends ConsumerState<_DoneCheckbox> {
         // a plain update (queued offline), hence the timeout.
         await saveWithTimeout(repo.markAsDone(widget.event));
       }
-    } catch (e) {
-      debugPrint('toggle done failed: $e');
+    } catch (e, st) {
+      reportError(e, st, 'toggle done failed');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(AppLocalizations.of(context).commonError),
+          content: Text(errorMessage(AppLocalizations.of(context), e)),
           behavior: SnackBarBehavior.floating,
         ));
       }
@@ -269,23 +271,18 @@ class _DoneCheckboxState extends ConsumerState<_DoneCheckbox> {
   }
 }
 
-class _PetAvatar extends StatelessWidget {
+class _PetAvatar extends ConsumerWidget {
   const _PetAvatar({required this.pet, required this.size});
   final Pet? pet;
   final double size;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     Widget inner;
-    if (pet?.photoUrl != null) {
-      inner = CachedNetworkImage(
-        imageUrl: pet!.photoUrl!,
-        fit: BoxFit.cover,
-        filterQuality: FilterQuality.medium,
-        placeholder: (_, __) => DecoratedBox(
-          decoration: BoxDecoration(gradient: pet!.species.gradient),
-        ),
-        errorWidget: (_, __, ___) => DecoratedBox(
+    if (pet != null && petPhotoImage(ref, pet!) != null) {
+      inner = PetPhoto(
+        pet: pet!,
+        placeholder: DecoratedBox(
           decoration: BoxDecoration(gradient: pet!.species.gradient),
         ),
       );

@@ -53,6 +53,7 @@ void main() {
       expect(r.single.at, DateTime(2026, 5, 11, 8, 30));
       expect(r.single.title, 'Vaccine');
       expect(r.single.body, 'Rex · 09:00');
+      expect(r.single.route, '/events/e1');
     });
 
     test('skips done events, events without reminder and past reminders', () {
@@ -91,6 +92,9 @@ void main() {
       // today 12:15 → reminder 11:45 already passed; 11.05 completed → 12.05
       expect(r.single.at, DateTime(2026, 5, 12, 11, 45));
       expect(r.single.id, reminderIdFor('t1'));
+      // the tap opens that occurrence, not the bare template
+      expect(r.single.route,
+          '/events/t1?at=${Uri.encodeQueryComponent('2026-05-12T12:15:00.000')}');
     });
 
     test('templates in the events list are not scheduled twice', () {

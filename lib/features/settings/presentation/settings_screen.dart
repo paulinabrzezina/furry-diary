@@ -7,6 +7,8 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/providers/locale_provider.dart';
+import '../../../core/services/error_reporter.dart';
+import '../../../core/utils/network_error.dart';
 import '../../../core/providers/onboarding_provider.dart';
 import '../../../core/providers/theme_mode_provider.dart';
 import '../../../core/router/app_router.dart';
@@ -426,14 +428,14 @@ class _DeleteAccountButtonState extends ConsumerState<_DeleteAccountButton> {
     } on ReauthCancelled {
       if (mounted) setState(() => _deleting = false);
       return;
-    } catch (e) {
-      debugPrint('deleteAccount failed: $e');
+    } catch (e, st) {
+      reportError(e, st, 'deleteAccount failed');
       if (mounted) setState(() => _deleting = false);
       final wrongPassword = e is FirebaseAuthException &&
           (e.code == 'wrong-password' || e.code == 'invalid-credential');
       messenger.showSnackBar(SnackBar(
         content: Text(
-            wrongPassword ? l10n.authErrorWrongPassword : l10n.commonError),
+            wrongPassword ? l10n.authErrorWrongPassword : errorMessage(l10n, e)),
         behavior: SnackBarBehavior.floating,
       ));
       return;
