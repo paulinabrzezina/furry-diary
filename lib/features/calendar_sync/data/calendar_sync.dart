@@ -355,6 +355,24 @@ class CalendarSyncSettingsNotifier
   }
 }
 
+/// Whether this device has already offered calendar sync after sign-in.
+const _offeredKey = 'calendar_sync_offered';
+
+/// Whether to offer calendar sync: once per device, unless it is already on.
+/// Sync is meant to be on by default, but it needs the calendar permission
+/// and a chosen calendar, so it can't be switched on silently – the app asks
+/// once and the user can still change it in Settings.
+Future<bool> shouldOfferCalendarSync(CalendarSyncSettings? settings) async {
+  if (settings != null) return false;
+  final prefs = await SharedPreferences.getInstance();
+  return !(prefs.getBool(_offeredKey) ?? false);
+}
+
+Future<void> markCalendarSyncOffered() async {
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.setBool(_offeredKey, true);
+}
+
 // ── driver ───────────────────────────────────────────────────────────────────
 
 /// Runs calendar reconciliations one at a time; while one runs only the

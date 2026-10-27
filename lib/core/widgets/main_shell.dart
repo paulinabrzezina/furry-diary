@@ -5,6 +5,8 @@ import 'package:go_router/go_router.dart';
 import '../services/error_reporter.dart';
 import '../utils/network_error.dart';
 import '../providers/auth_provider.dart';
+import '../../features/calendar_sync/data/calendar_sync.dart';
+import '../../features/calendar_sync/presentation/calendar_sync_row.dart';
 import '../../features/events/data/calendar_providers.dart';
 import '../../features/pets/data/pet_repository.dart';
 import '../../features/pets/domain/pet_model.dart';
@@ -44,7 +46,62 @@ class _MainShellState extends ConsumerState<MainShell> {
       if (!mounted) return;
       final current = ref.read(pendingInvitesProvider).valueOrNull ?? [];
       if (current.isNotEmpty) _handleInvites(current);
+      _offerCalendarSync();
     });
+  }
+
+  bool _calendarOfferChecked = false;
+
+  /// Offers calendar sync once per device (first time in the app, or the
+  /// first launch after updating to a version with it). Waits for the
+  /// invite dialogs, so two dialogs never stack.
+  Future<void> _offerCalendarSync() async {
+    if (_calendarOfferChecked || _showingDialog || _pendingInvites.isNotEmpty) {
+      return;
+    }
+    _calendarOfferChecked = true;
+    final settings = await ref.read(calendarSyncSettingsProvider.future);
+    if (!await shouldOfferCalendarSync(settings) || !mounted) return;
+    if (_showingDialog) {
+      // An invite came in meanwhile – try again after it.
+      _calendarOfferChecked = false;
+      return;
+    }
+    _showingDialog = true;
+    final l10n = AppLocalizations.of(context);
+    final accepted = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.calendarSyncOfferTitle),
+        content: Text(l10n.calendarSyncOfferBody),
+        actions: [
+          DialogActions(
+            cancelLabel: l10n.calendarSyncOfferLater,
+            actionLabel: l10n.calendarSyncOfferEnable,
+            onCancel: () => Navigator.pop(ctx, false),
+            onAction: () => Navigator.pop(ctx, true),
+          ),
+        ],
+      ),
+    );
+    // Asked once, whatever the answer – Settings has the switch.
+    await markCalendarSyncOffered();
+    if (accepted == true && mounted) {
+      try {
+        await enableCalendarSync(context, ref);
+      } catch (e, st) {
+        reportError(e, st, 'calendar sync offer failed');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(l10n.commonError),
+            behavior: SnackBarBehavior.floating,
+          ));
+        }
+      }
+    }
+    _showingDialog = false;
+    if (mounted) _processNextInvite();
   }
 
   void _handleInvites(List<Pet> invites) {
@@ -66,7 +123,11 @@ class _MainShellState extends ConsumerState<MainShell> {
   }
 
   Future<void> _processNextInvite() async {
-    if (_pendingInvites.isEmpty || _showingDialog || !mounted) return;
+    if (_showingDialog || !mounted) return;
+    if (_pendingInvites.isEmpty) {
+      _offerCalendarSync();
+      return;
+    }
     _showingDialog = true;
     final pet = _pendingInvites.removeAt(0);
     await _showInviteDialog(pet);
