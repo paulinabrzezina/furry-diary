@@ -51,6 +51,11 @@ test("eventRecipients pomija wydarzenia prywatne (bez petId)", () => {
   assert.deepStrictEqual(eventRecipients(data, ["owner"]), []);
 });
 
+test("eventRecipients pomija wydarzenia utworzone jako wykonane (historia serii)", () => {
+  const data = {petId: "p1", userId: "owner", isDone: true};
+  assert.deepStrictEqual(eventRecipients(data, ["owner", "friend"]), []);
+});
+
 test("eventRecipients zwraca pustą listę gdy autor jest jedynym właścicielem", () => {
   const data = {petId: "p1", userId: "owner"};
   assert.deepStrictEqual(eventRecipients(data, ["owner"]), []);

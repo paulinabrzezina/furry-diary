@@ -20,13 +20,14 @@ function newlyInvited(before, after) {
  * author. The source of truth is the pet's `ownerIds` (read from the pet doc),
  * NOT the event's `viewerIds` – the latter is written by the client and could
  * be spoofed to spam strangers with pushes. Private events (no `petId`) have
- * no recipients.
+ * no recipients, nor do events created already done (history of a series –
+ * editing a series could otherwise send one push per past dose).
  * @param {Object} data the event document
  * @param {string[]} ownerIds the pet's owners (from the pet doc)
  * @return {string[]} recipients
  */
 function eventRecipients(data, ownerIds) {
-  if (!data || !data.petId) return [];
+  if (!data || !data.petId || data.isDone) return [];
   const creator = data.userId;
   return (ownerIds || []).filter((u) => u !== creator);
 }

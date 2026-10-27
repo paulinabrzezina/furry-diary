@@ -370,6 +370,17 @@ class EventRepository implements IEventRepository {
         'doneAt': null,
       });
     } else if (shouldBeTemplate &&
+        stored != null &&
+        stored.isTemplate &&
+        stored.recurrenceCompletions.isNotEmpty &&
+        updated.dateTime != stored.dateTime) {
+      // The series moved in time (e.g. another time of day). Done doses take
+      // their time from the template, so they would move with it – but they
+      // already happened. They stay as done one-off events (history) with
+      // their original time and details; only pending occurrences move.
+      history = await _doneOccurrencesOf(stored, stored);
+      seriesChanges.addAll(_frozenDoses(stored, updated));
+    } else if (shouldBeTemplate &&
         stored?.recurrence?.unit == RecurrenceUnit.hours &&
         rec.unit != RecurrenceUnit.hours) {
       // Hourly → day-based series: hourly keys ("2025-04-10T08:00") don't
@@ -454,8 +465,8 @@ class EventRepository implements IEventRepository {
     return doc.exists ? PetEvent.fromFirestore(doc) : null;
   }
 
-  /// Done doses of a fixed series as done one-off events, with the edited
-  /// event's details ([updated]) – kept when the series stops being fixed.
+  /// Done doses of a fixed series as done one-off events, with the details of
+  /// [updated] – kept when the series stops being fixed or moves in time.
   Future<List<PetEvent>> _doneOccurrencesOf(
       PetEvent template, PetEvent updated) async {
     final rec = template.recurrence;
@@ -502,6 +513,43 @@ class EventRepository implements IEventRepository {
       from: lastDone.add(const Duration(minutes: 1)),
       exceptions: template.recurrenceExceptions,
     );
+  }
+
+  /// Removes the done doses of [stored] from the edited series ([updated])
+  /// once they are kept as history, and deletes the occurrences of the new
+  /// series that take their place – otherwise the day a dose was done would
+  /// show it twice (done at the old time, pending at the new one). Removed
+  /// by key, never replaced: concurrent ticks by a co-owner survive.
+  Map<String, dynamic> _frozenDoses(PetEvent stored, PetEvent updated) {
+    final rec = updated.recurrence!;
+    final keys = stored.recurrenceCompletions;
+    final slots = <String>{};
+    for (final key in keys) {
+      final done = RecurrenceConfig.dateTimeFromKey(key, stored.dateTime);
+      if (done == null) continue;
+      if (rec.unit != RecurrenceUnit.hours) {
+        // Day-based: the occurrence on the same day.
+        slots.add(rec.occurrenceKey(done));
+        continue;
+      }
+      // Hourly: the nearest dose of the new series.
+      final half = Duration(minutes: (rec.interval < 1 ? 1 : rec.interval) * 30);
+      final near = rec.generateOccurrencesForRange(
+        templateDateTime: updated.dateTime,
+        from: done.subtract(half),
+        to: done.add(half),
+      );
+      if (near.isEmpty) continue;
+      final nearest = near.reduce((a, b) =>
+          a.difference(done).abs() <= b.difference(done).abs() ? a : b);
+      slots.add(rec.occurrenceKey(nearest));
+    }
+    return {
+      'recurrenceCompletions': FieldValue.arrayRemove(keys),
+      for (final key in keys) '$_doneAtField.$key': FieldValue.delete(),
+      if (slots.isNotEmpty)
+        'recurrenceExceptions': FieldValue.arrayUnion(slots.toList()),
+    };
   }
 
   /// Completions, exceptions and done times of an hourly series re-keyed

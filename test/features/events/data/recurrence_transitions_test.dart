@@ -453,6 +453,80 @@ void main() {
       expect(stored.recurrenceExceptions, ['2025-04-11']);
     });
 
+    test('a new time of day moves only the pending occurrences', () async {
+      final t = await seedTemplate(completions: ['2025-04-10']);
+      final dose = (await occurrences(
+              t.id, DateTime(2025, 4, 10), DateTime(2025, 4, 10, 23)))
+          .single;
+      await repo.setDoneAt(
+          dose.copyWith(isDone: true), DateTime(2025, 4, 10, 9, 5));
+      await saveForm(
+          t, t.copyWith(dateTime: DateTime(2025, 4, 10, 18), title: 'New'));
+
+      // The done dose keeps its time, details and done time.
+      final history = (await eventsCol().get())
+          .docs
+          .where((d) => d.id != t.id)
+          .map(PetEvent.fromFirestore)
+          .single;
+      expect((history.dateTime, history.isDone, history.doneAt, history.title),
+          (DateTime(2025, 4, 10, 9), true, DateTime(2025, 4, 10, 9, 5), 'Pill'));
+
+      // The series shows no second dose on the 10th, later ones at 18:00.
+      final occ = await occurrences(
+          t.id, DateTime(2025, 4, 10), DateTime(2025, 4, 12, 23));
+      expect(occ.map((o) => (o.dateTime, o.isDone, o.title)), [
+        (DateTime(2025, 4, 11, 18), false, 'New'),
+        (DateTime(2025, 4, 12, 18), false, 'New'),
+      ]);
+      final stored = await load(t.id);
+      expect(stored.recurrenceCompletions, isEmpty);
+      expect(stored.recurrenceDoneAt, isEmpty);
+    });
+
+    test('an earlier time of day does not add a dose on the done day',
+        () async {
+      final t = await seedTemplate(completions: ['2025-04-10', '2025-04-11']);
+      await saveForm(t, t.copyWith(dateTime: DateTime(2025, 4, 10, 7)));
+
+      final occ = await occurrences(
+          t.id, DateTime(2025, 4, 10), DateTime(2025, 4, 12, 23));
+      expect(occ.map((o) => o.dateTime), [DateTime(2025, 4, 12, 7)]);
+      expect(await docCount(), 3, reason: 'series + two done doses');
+    });
+
+    test('every 8 h shifted by an hour keeps the ticked doses at their times',
+        () async {
+      final t = await seedTemplate(
+        start: DateTime(2025, 4, 10, 8),
+        recurrence: fixedEvery8h,
+        completions: ['2025-04-10T08:00', '2025-04-10T16:00'],
+      );
+      await saveForm(t, t.copyWith(dateTime: DateTime(2025, 4, 10, 9)));
+
+      final history = (await eventsCol().get())
+          .docs
+          .where((d) => d.id != t.id)
+          .map((d) => PetEvent.fromFirestore(d).dateTime)
+          .toList()
+        ..sort();
+      expect(history, [DateTime(2025, 4, 10, 8), DateTime(2025, 4, 10, 16)]);
+      final occ = await occurrences(
+          t.id, DateTime(2025, 4, 10), DateTime(2025, 4, 11, 12));
+      expect(occ.map((o) => o.dateTime),
+          [DateTime(2025, 4, 11, 1), DateTime(2025, 4, 11, 9)]);
+    });
+
+    test('a series with nothing done just moves', () async {
+      final t = await seedTemplate();
+      await saveForm(t, t.copyWith(dateTime: DateTime(2025, 4, 10, 18)));
+
+      expect(await docCount(), 1);
+      final occ = await occurrences(
+          t.id, DateTime(2025, 4, 10), DateTime(2025, 4, 10, 23));
+      expect(occ.single.dateTime, DateTime(2025, 4, 10, 18));
+    });
+
     test('a dose ticked by a co-owner while the form was open survives',
         () async {
       final t = await seedTemplate();
