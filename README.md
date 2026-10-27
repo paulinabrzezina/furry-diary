@@ -20,6 +20,7 @@ A pet health diary for Android, built with **Flutter** and **Firebase**. Keep ve
 - **Weight tracking** – history with a chart per pet.
 - **Shared care** – invite a co-owner by e-mail. They accept or decline the invitation, then both of you see and edit the pet's events and weights.
 - **Notifications** – local reminders scheduled on the device (a reminder for a recurring event opens that exact occurrence, so marking it done shows in the calendar), and push notifications (FCM) when someone invites you or adds an event to a shared pet.
+- **Google Calendar sync** – optional, per phone: events of all your pets (including co-owners' events) are copied into a chosen calendar and kept up to date. Co-owners sharing one calendar get each event once.
 - **Accounts** – e-mail/password with e-mail verification, or Google Sign-In. Full account deletion (required by Google Play).
 - **Admin panel** – user roles, the product catalogue, the privacy policy link and the **minimum app version** (forced update).
 - **Forced update** – raising the minimum version code in the admin panel blocks older app versions with an "Update required" screen that links to Google Play.
@@ -61,12 +62,13 @@ Design decisions worth a look:
 - **Recurring events generated on the client.** A recurring event is stored once as a template. Occurrences are generated in memory for the visible date range, and completions and skips are stored on the template. This keeps Firestore reads low.
 - **One listener for all views.** A single `events` query feeds the home screen, calendar and pet details; the rest is derived client-side.
 - **Reminder reconciliation.** `ReminderSync` keeps the 50 nearest reminders scheduled on the device, including events added by co-owners. It reschedules them on every data change and clears them on sign-out.
+- **Calendar sync without a server.** Events are written to the device calendar (Android syncs it to Google Calendar), so no OAuth verification is needed. Each copy carries a marker in its description (event key, writer, random tag). Every device reconciles from those markers alone, which makes reinstalls and second phones pick up existing events, and lets co-owners sharing one calendar converge on a single copy deterministically.
 - **Offline-first saving.** Firestore queues writes offline, so forms wait at most 10 s for the server and then close with a "saved on this device" message. Cloud Storage has no offline queue, so pet photos go through a persisted upload queue (`PetPhotoQueue`): the pet is saved at once, and the photo uploads in the background, even after an app restart. A photo that fails never blocks saving the pet. Without a connection the user sees "No internet connection" instead of a generic error, and a sign-in attempt that fails offline doesn't count towards the wrong-password lockout.
 - **Safe account deletion.** A Cloud Function deletes the user's own pets with their data and photos, removes the user from shared pets (which stay with the other owners), and leaves a tombstone so a still-valid token cannot recreate the profile.
 
 ## Tests
 
-- **~270 Flutter tests** – repositories, recurrence logic, reminder sync, migration, the offline photo queue, widgets (including offline saving).
+- **~280 Flutter tests** – repositories, recurrence logic, reminder sync, calendar sync, migration, the offline photo queue, widgets (including offline saving).
 - **~100 backend tests** – Firestore and Storage security rules, end-to-end sharing and account deletion flows on the Firebase emulators, plus Cloud Functions logic.
 
 ```bash

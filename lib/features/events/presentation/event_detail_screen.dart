@@ -480,13 +480,17 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
                   repo.markAsUndone(e);
                   context.pop();
                 },
-                icon: const Icon(Icons.undo),
+                icon: const Icon(Icons.undo, size: 18),
                 label: Text(l10n.eventMarkUndone),
+                // Same secondary pill as the other outlined buttons (shape
+                // from the theme).
                 style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(double.infinity, 48),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
+                  minimumSize: const Size(double.infinity, 52),
+                  side: BorderSide(color: AppColors.of(context).outlineSoft),
+                  textStyle: Theme.of(context)
+                      .textTheme
+                      .titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w700),
                 ),
               )
             else

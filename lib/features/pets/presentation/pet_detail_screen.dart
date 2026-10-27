@@ -155,7 +155,10 @@ class _PetDetailScreenState extends ConsumerState<PetDetailScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.commonConfirmDelete),
-        content: Text(l10n.petDeleteConfirm(pet.name)),
+        content: EmphasizedText(
+          value: pet.name,
+          text: l10n.petDeleteConfirm,
+        ),
         actions: [
           DialogActions(
             cancelLabel: l10n.commonCancel,

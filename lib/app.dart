@@ -14,9 +14,11 @@ import 'core/services/notification_service.dart';
 import 'core/theme/app_theme.dart';
 import 'features/admin/data/admin_providers.dart';
 import 'features/auth/data/user_repository.dart';
+import 'features/calendar_sync/data/calendar_sync.dart';
 import 'features/events/data/reminder_sync.dart';
 import 'features/pets/data/pet_photo_queue.dart';
 import 'l10n/app_localizations.dart';
+import 'shared/widgets/gradient_button.dart';
 
 /// The app's current versionCode – set in main() from PackageInfo.
 final currentVersionCodeProvider = Provider<int>((ref) => 0);
@@ -134,13 +136,19 @@ class _UpdateRequiredScreen extends StatelessWidget {
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 32),
-                FilledButton.icon(
+                GradientButton(
                   onPressed: () => launchUrl(
                     Uri.parse('market://details?id=pl.furrydiary.app'),
                     mode: LaunchMode.externalApplication,
                   ),
-                  icon: const Icon(Icons.open_in_new),
-                  label: Text(l10n.updateRequiredButton),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(Icons.open_in_new),
+                      const SizedBox(width: 8),
+                      Text(l10n.updateRequiredButton),
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -167,6 +175,8 @@ class _FurryDiaryAppState extends ConsumerState<FurryDiaryApp>
     // must be scheduled even if nothing changed in Firestore.
     if (state != AppLifecycleState.resumed) return;
     ref.invalidate(reminderSyncProvider);
+    // The calendar window moves with time (new series occurrences come in).
+    ref.invalidate(calendarSyncProvider);
     // The connection may be back – upload photos picked offline.
     ref.read(petPhotoQueueProvider.notifier).retryNow();
   }
@@ -234,6 +244,10 @@ class _FurryDiaryAppState extends ConsumerState<FurryDiaryApp>
     // Pet photos picked offline: uploaded in the background, also after a
     // restart (the queue is persisted).
     ref.listen(petPhotoQueueProvider, (_, __) {});
+
+    // Events copied into the device calendar chosen in Settings (synced to
+    // Google Calendar by Android) – off unless the user turned it on.
+    ref.listen(calendarSyncProvider, (_, __) {});
 
     return MaterialApp.router(
       title: 'FurryDiary',

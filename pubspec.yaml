@@ -56,6 +56,7 @@ dependencies:
   package_info_plus: ^8.0.0
   firebase_crashlytics: ^4.3.10
   path_provider: ^2.1.5
+  device_calendar: ^4.3.3
 
 dev_dependencies:
   flutter_test:

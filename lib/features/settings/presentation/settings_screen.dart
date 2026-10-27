@@ -18,6 +18,7 @@ import '../../../core/widgets/main_shell.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../admin/data/admin_providers.dart';
 import '../../auth/data/auth_repository.dart';
+import '../../calendar_sync/presentation/calendar_sync_row.dart';
 import '../../../core/providers/user_provider.dart';
 import '../../../shared/widgets/grouped_card.dart';
 import '../../../shared/widgets/dialog_actions.dart';
@@ -64,6 +65,7 @@ class SettingsScreen extends ConsumerWidget {
                   const _ThemeRow(),
                   if (notificationsEnabled != null)
                     _NotificationsRow(enabled: notificationsEnabled),
+                  const CalendarSyncRow(),
                 ]),
 
                 // Only rows that apply – an empty card was left behind when

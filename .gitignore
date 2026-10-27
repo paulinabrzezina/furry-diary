@@ -48,3 +48,6 @@ firebase-debug.log
 
 # Internal notes (not for the public repo)
 docs/
+
+# Crashlytics symbol upload scratch files (build_release.sh)
+.crashlytics/

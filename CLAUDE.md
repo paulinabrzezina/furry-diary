@@ -123,6 +123,18 @@ Cross-user, works-while-app-closed notifications use Firebase Cloud Messaging dr
 - `onPetInvite` fires on a new UID in a pet's `invitedIds` → pushes to the invitee. `onEventCreated` fires on a shared-pet event → pushes to `viewerIds` minus the creator. Invalid tokens are pruned on send failure.
 - The Android background channel is set via `default_notification_channel_id` meta-data in `AndroidManifest.xml`. Deploy with `firebase deploy --only functions` (requires Blaze plan). No Firestore rules change needed — tokens live on the user's own doc.
 
+### Google Calendar sync (device calendar)
+
+Optional, per device: Settings → Google Calendar (`CalendarSyncRow`) asks for calendar permission (`READ/WRITE_CALENDAR` in the manifest) and lets the user pick a writable device calendar; Android syncs a Google account's calendar to Google Calendar. No Google Calendar API / OAuth (that would need Google's app verification). Code in `lib/features/calendar_sync/`:
+
+- `CalendarGateway` wraps the `device_calendar` plugin (interface, faked in tests).
+- `computeCalendarEntries` builds the wanted entries from the **visible** events (own + co-owned pets → every co-owner's calendar gets them): regular events from today up to 366 days, series occurrences up to 60 days / max 30 per series (the window moves on each sync; `calendarSyncProvider` is invalidated on app resume). Title `🐾 <pet> – <title>`, 30-min duration.
+- `reconcileCalendar` works only from what the calendar contains, identified by a marker line at the end of the description: `FurryDiary #fd <key> <owner> <tag>` (key = event id or `<templateId>@<occurrenceKey>`; owner = FNV hash of the uid; tag = random per written copy). The description is used because Google syncs it to every device. It never touches events without a marker, other owners' copies, or anything before today.
+- **Shared calendar** (two co-owners, or one user's two phones, syncing into the same Google calendar): when several copies of one key exist, every device keeps the copy that sorts first by `owner tag` and deletes only its own other copies → converges on exactly one copy, the same whichever device runs first. Copies of the same owner are adopted (a second phone or a reinstall keeps updating the existing event). Brief duplicates are possible until Google syncs (minutes).
+- Settings (`CalendarSyncSettingsNotifier`, SharedPreferences) store the calendar and the uid that enabled it. Disabling, switching calendars, signing out or another account signing in removes that user's upcoming copies.
+
+Tests: `test/features/calendar_sync/calendar_sync_test.dart` (co-owners with own calendars, shared calendar incl. simultaneous adds, order independence, adoption, cleanup).
+
 ### Forced update (minimum app version)
 
 Already implemented – don't re-add it. `config/app.minVersionCode` in Firestore (written from the admin panel via `AdminRepository.setMinVersionCode`, watched by `minVersionCodeProvider`) is compared in `_UpdateGate` (`lib/app.dart`) with `currentVersionCode` (from `PackageInfo.buildNumber`, set in `main()`). When the app is older, a non-dismissable `_UpdateRequiredScreen` opens the Play listing. It reacts live (stream), but `/config` is readable only when signed in, so signed-out users aren't blocked until they log in.

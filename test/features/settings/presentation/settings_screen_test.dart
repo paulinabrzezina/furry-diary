@@ -130,9 +130,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('More'), findsNothing);
-      // Preferences holds the language and theme rows (no notification
-      // plugin in tests) – the only separator is between those two.
-      expect(find.byType(Divider), findsOneWidget);
+      // Preferences holds the language, theme and Google Calendar rows (no
+      // notification plugin in tests) – two separators, no "More" card.
+      expect(find.byType(Divider), findsNWidgets(2));
+      expect(find.text('Google Calendar'), findsOneWidget);
       expect(find.text('Delete account'), findsOneWidget);
     });
 
@@ -141,8 +142,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('More'), findsOneWidget);
-      // Language | Theme, and Admin Panel | Reset onboarding
-      expect(find.byType(Divider), findsNWidgets(2));
+      // Language | Theme | Google Calendar, and Admin Panel | Reset onboarding
+      expect(find.byType(Divider), findsNWidgets(3));
     });
   });
 
