@@ -322,6 +322,9 @@ class CalendarSyncSettingsNotifier
     await prefs.setString(_idKey, calendar.id);
     await prefs.setString(_nameKey, calendar.name);
     await prefs.setString(_uidKey, uid);
+    // Turned on (here or in Settings) – the one-time offer is done; it must
+    // not come back after the user turns sync off on purpose.
+    await prefs.setBool(_offeredKey, true);
     state = AsyncData(CalendarSyncSettings(
         calendarId: calendar.id, calendarName: calendar.name, uid: uid));
   }

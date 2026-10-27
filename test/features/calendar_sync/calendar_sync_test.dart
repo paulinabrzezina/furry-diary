@@ -1,3 +1,4 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:furry_diary/features/calendar_sync/data/calendar_gateway.dart';
 import 'package:furry_diary/features/calendar_sync/data/calendar_sync.dart';
@@ -6,6 +7,7 @@ import 'package:furry_diary/features/events/domain/event_type.dart';
 import 'package:furry_diary/features/events/domain/recurrence_config.dart';
 import 'package:furry_diary/features/pets/domain/pet_model.dart';
 import 'package:furry_diary/features/pets/domain/pet_species.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// One device calendar. Two co-owners' phones sharing a Google calendar each
 /// have their own local copy of it – [syncWith] plays Google's part.
@@ -412,5 +414,44 @@ void main() {
     expect(CalendarMarker.parse('Lunch with Ola'), isNull);
     expect(calendarOwnerFor(ala), isNot(calendarOwnerFor(bob)));
     expect(calendarOwnerFor(ala), hasLength(8));
+  });
+
+  group('one-time offer', () {
+    const calendar = DeviceCalendar(id: 'cal-1', name: 'Ala');
+
+    ProviderContainer container() {
+      final c = ProviderContainer(overrides: [
+        calendarGatewayProvider.overrideWithValue(FakeCalendar()),
+      ]);
+      addTearDown(c.dispose);
+      return c;
+    }
+
+    setUp(() => SharedPreferences.setMockInitialValues({}));
+
+    test('is offered on a fresh device, then never again', () async {
+      final c = container();
+      final settings = c.read(calendarSyncSettingsProvider.notifier);
+      expect(await shouldOfferCalendarSync(await settings.future), isTrue);
+      await markCalendarSyncOffered();
+      expect(await shouldOfferCalendarSync(await settings.future), isFalse);
+    });
+
+    test('is not offered while sync is on', () async {
+      final c = container();
+      final settings = c.read(calendarSyncSettingsProvider.notifier);
+      await settings.enable(calendar, ala);
+      expect(await shouldOfferCalendarSync(await settings.future), isFalse);
+    });
+
+    test('does not come back after sync is turned off in Settings', () async {
+      // Turned on in Settings before the offer was ever shown, then off.
+      final c = container();
+      final settings = c.read(calendarSyncSettingsProvider.notifier);
+      await settings.enable(calendar, ala);
+      await settings.disable();
+      expect(await settings.future, isNull);
+      expect(await shouldOfferCalendarSync(null), isFalse);
+    });
   });
 }
