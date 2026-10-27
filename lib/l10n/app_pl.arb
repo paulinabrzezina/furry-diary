@@ -18,6 +18,7 @@
   "commonSavedOffline": "Zapisano na urządzeniu – synchronizacja z serwerem w toku.",
   "commonNoConnection": "Brak połączenia z internetem. Spróbuj ponownie, gdy będziesz online.",
   "petPhotoPending": "Zapisano. Zdjęcie zostanie wysłane, gdy wróci internet.",
+  "petPhotoFailed": "Zapisano, ale nie udało się dodać zdjęcia. Spróbuj dodać je ponownie.",
   "commonRetry": "Spróbuj ponownie",
   "commonClose": "Zamknij",
   "commonConfirmDelete": "Czy na pewno chcesz usunąć?",

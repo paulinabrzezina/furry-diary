@@ -63,6 +63,10 @@ dev_dependencies:
   fake_cloud_firestore: ^3.0.3
   firebase_auth_mocks: ^0.14.1
   mocktail: ^1.0.4
+  # Fake image picker/cropper platforms in the pet form widget tests.
+  image_picker_platform_interface: ^2.11.1
+  image_cropper_platform_interface: ^8.0.0
+  plugin_platform_interface: ^2.1.8
   build_runner: ^2.4.12
   riverpod_generator: ^2.4.3
   custom_lint: ^0.6.4

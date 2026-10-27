@@ -19,6 +19,7 @@
   "commonSavedOffline": "Saved on this device – syncing with the server.",
   "commonNoConnection": "No internet connection. Try again when you're online.",
   "petPhotoPending": "Saved. The photo will be uploaded when you're back online.",
+  "petPhotoFailed": "Saved, but the photo couldn't be added. Please try adding it again.",
   "commonRetry": "Retry",
   "commonClose": "Close",
   "commonConfirmDelete": "Are you sure you want to delete?",

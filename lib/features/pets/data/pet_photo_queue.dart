@@ -57,12 +57,27 @@ final petPhotoQueueProvider =
     NotifierProvider<PetPhotoQueue, Map<String, String>>(PetPhotoQueue.new);
 
 class PetPhotoQueue extends Notifier<Map<String, String>> {
+  PetPhotoQueue({
+    @visibleForTesting FirebaseFirestore? firestore,
+    @visibleForTesting Future<Directory> Function()? documentsDirectory,
+    @visibleForTesting BaseCacheManager Function()? imageCache,
+    @visibleForTesting this.offlineRetryDelay = retryDelay,
+    @visibleForTesting this.failureRetryDelay = slowRetryDelay,
+  })  : _firestoreOverride = firestore,
+        _documentsDirectory =
+            documentsDirectory ?? getApplicationDocumentsDirectory,
+        _imageCache = imageCache ?? DefaultCacheManager.new;
+
   static const _prefsKey = 'pending_pet_photos';
   static const retryDelay = Duration(seconds: 30);
 
   /// Retry delay after a non-network failure (e.g. an auth token that
   /// couldn't be refreshed) – rarer, so a stuck photo doesn't spam requests.
   static const slowRetryDelay = Duration(minutes: 5);
+
+  /// [retryDelay] and [slowRetryDelay] of this queue (shorter in tests).
+  final Duration offlineRetryDelay;
+  final Duration failureRetryDelay;
 
   /// Pending photos of every user of this device, by pet id.
   final _items = <String, PendingPetPhoto>{};
@@ -71,6 +86,18 @@ class PetPhotoQueue extends Notifier<Map<String, String>> {
   String? _uid;
   Timer? _retry;
   bool _running = false;
+
+  /// [retryNow] was called during an upload run – e.g. a photo was queued
+  /// that the run's list doesn't contain – so the run goes round once more.
+  bool _again = false;
+
+  final FirebaseFirestore? _firestoreOverride;
+  final Future<Directory> Function() _documentsDirectory;
+  final BaseCacheManager Function() _imageCache;
+
+  // Lazy: Firebase isn't initialized when the notifier is created in tests.
+  FirebaseFirestore get _firestore =>
+      _firestoreOverride ?? FirebaseFirestore.instance;
 
   @override
   Map<String, String> build() {
@@ -120,30 +147,40 @@ class PetPhotoQueue extends Notifier<Map<String, String>> {
 
   Future<void> _drain() async {
     await _ready;
-    if (_running) return;
+    if (_running) {
+      _again = true;
+      return;
+    }
     _running = true;
     _retry?.cancel();
     Duration? retryIn;
     try {
-      final mine = _items.values.where((i) => i.userId == _uid).toList();
-      for (final item in mine) {
-        try {
-          await _upload(item);
-        } catch (e, st) {
-          // Kept in the queue either way – only a deleted pet or a removed
-          // photo drops it. Storage reports a token it couldn't refresh
-          // (offline, an expired session) as `unauthorized`, not as a network
-          // error, so dropping on "other" errors lost photos picked offline.
-          if (isNetworkError(e)) {
-            // Still offline – the other photos would fail the same way.
-            debugPrint('pet photo upload deferred: $e');
-            retryIn = retryDelay;
-            break;
+      // Repeats while photos were queued (or replaced) during the run – they
+      // would otherwise wait for the next app resume. After a failure the
+      // retry timer below covers them.
+      do {
+        _again = false;
+        final mine = _items.values.where((i) => i.userId == _uid).toList();
+        for (final item in mine) {
+          try {
+            await _upload(item);
+          } catch (e, st) {
+            // Kept in the queue either way – only a deleted pet or a removed
+            // photo drops it. Storage reports a token it couldn't refresh
+            // (offline, an expired session) as `unauthorized`, not as a
+            // network error, so dropping on "other" errors lost photos picked
+            // offline.
+            if (isNetworkError(e)) {
+              // Still offline – the other photos would fail the same way.
+              debugPrint('pet photo upload deferred: $e');
+              retryIn = offlineRetryDelay;
+              break;
+            }
+            reportError(e, st, 'pet photo upload failed');
+            retryIn ??= failureRetryDelay;
           }
-          reportError(e, st, 'pet photo upload failed');
-          retryIn ??= slowRetryDelay;
         }
-      }
+      } while (_again && retryIn == null);
     } finally {
       _running = false;
     }
@@ -153,7 +190,7 @@ class PetPhotoQueue extends Notifier<Map<String, String>> {
   }
 
   Future<void> _upload(PendingPetPhoto item) async {
-    final doc = FirebaseFirestore.instance
+    final doc = _firestore
         .collection(AppConstants.petsCollection)
         .doc(item.petId);
     // Includes this device's not-yet-synced writes, so a pet added offline
@@ -172,7 +209,7 @@ class PetPhotoQueue extends Notifier<Map<String, String>> {
     // Seed the image cache with the local file – the photo doesn't flicker or
     // download again when the UI switches from the file to the URL.
     try {
-      await DefaultCacheManager()
+      await _imageCache()
           .putFile(url, await file.readAsBytes(), fileExtension: 'jpg');
     } catch (_) {}
     // Not awaited: Firestore applies it locally at once and syncs it.
@@ -191,8 +228,7 @@ class PetPhotoQueue extends Notifier<Map<String, String>> {
   }
 
   Future<void> _load() async {
-    _dir = Directory(
-        '${(await getApplicationDocumentsDirectory()).path}/pending_pet_photos');
+    _dir = Directory('${(await _documentsDirectory()).path}/pending_pet_photos');
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(_prefsKey);

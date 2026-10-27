@@ -23,7 +23,8 @@ firebase emulators:start --project demo-furrydiary --only auth,firestore,functio
 node firestore-tests/seed-emulator.mjs          # ala@demo.pl / bob@demo.pl, password secret123
 flutter run --dart-define=USE_EMULATORS=true    # Android emulator; add --dart-define=EMULATOR_HOST=<pc-ip> for a phone
 
-# Release build (with obfuscation + split-debug-info)
+# Release build (obfuscation + split-debug-info + Crashlytics symbol upload).
+# Always use this for Play uploads, never a plain `flutter build`.
 ./build_release.sh
 
 # Tests (Flutter)
@@ -41,6 +42,15 @@ firebase emulators:exec --project demo-furrydiary --only auth,firestore,function
 ```
 
 Flutter tests live under `test/` (unit tests for repositories/services using `fake_cloud_firestore` + `firebase_auth_mocks` + `mocktail`, plus widget tests); run with `flutter test`. Cloud Functions' pure recipient-selection logic is extracted to `functions/logic.js` and tested with the built-in Node runner (`functions/test/*.test.js`, no extra deps). Lint runs via standard `flutter analyze`.
+
+## Release process (Google Play, currently closed testing)
+
+1. Bump `version: <name>+<code>` in `pubspec.yaml` – the `+code` is the Android `versionCode` and must exceed every build already uploaded to Play Console (ask the user for the last uploaded code if unsure).
+2. `flutter analyze` + `flutter test`, then `./build_release.sh` → `build/app/outputs/bundle/release/app-release.aab`.
+3. Play Console → Testing → Closed testing → Create new release → upload the `.aab`.
+4. Forced update (optional): only **after** the release is approved and live in the store, set Admin panel → Minimum version code to the new `versionCode`. Setting it earlier locks users out on the "Update required" screen with nothing to update to.
+
+Backend (`functions/`, rules) deploys separately via `firebase deploy`.
 
 ## Conventions
 
@@ -103,7 +113,7 @@ A one-time `MigrationService` (triggered on splash via `dataMigrationProvider`) 
 
 `NotificationService` is a singleton. Notification IDs are derived deterministically from `uuid.hashCode & 0x7FFFFFFF`. Constants (collection names, storage paths, channel IDs) live in `lib/core/constants/app_constants.dart`.
 
-Local reminders are reconciled per device by `ReminderSync` (`lib/features/events/data/reminder_sync.dart`, kept alive from `app.dart`): from the visible event streams it computes the 50 nearest reminders (regular events + next occurrence of each fixed template — including co-owners' events), schedules missing/changed ones without a permission prompt, cancels the rest, and cancels everything on sign-out. The repository does NOT schedule — it only calls `ensurePermission()` when a reminder is set; the Firestore snapshot of the write triggers the sync. Android needs `ScheduledNotificationReceiver` in the manifest and the Gson ProGuard rules, otherwise scheduled notifications silently never fire in release builds. Tapping a reminder routes to its `/events/:id` payload.
+Local reminders are reconciled per device by `ReminderSync` (`lib/features/events/data/reminder_sync.dart`, kept alive from `app.dart`): from the visible event streams it computes the 50 nearest reminders (regular events + next occurrence of each fixed template — including co-owners' events), schedules missing/changed ones without a permission prompt, cancels the rest, and cancels everything on sign-out. The repository does NOT schedule — it only calls `ensurePermission()` when a reminder is set; the Firestore snapshot of the write triggers the sync. Android needs `ScheduledNotificationReceiver` in the manifest and the Gson ProGuard rules, otherwise scheduled notifications silently never fire in release builds. Tapping a reminder routes to its payload (`ReminderSpec.route`): `/events/:id` for regular events, and `/events/:id?at=<ISO occurrence>` for the next occurrence of a series template. `EventDetailScreen.occurrenceAt` then shows that occurrence, so marking it done writes `recurrenceCompletions` (what the calendar reads) instead of completing the bare template; a template opened without `at` (reminders scheduled by older versions) falls back to the next due occurrence. Keep the `at` parameter – dropping it brings back the "done from a reminder doesn't show in the calendar" bug.
 
 ### Push notifications (FCM + Cloud Functions)
 
@@ -112,6 +122,22 @@ Cross-user, works-while-app-closed notifications use Firebase Cloud Messaging dr
 - `FcmService` (`lib/core/services/fcm_service.dart`) registers the device token into the `fcmTokens` array on `/users/{uid}` after login, removes it on `signOut`, shows foreground messages via `NotificationService`, and routes notification taps to `/pets/:petId` or `/events/:eventId` via `_openFromNotification` in `app.dart` (pushes, and waits for the splash to finish on a cold start). Firebase deps are lazy getters so the singleton stays unit-test friendly.
 - `onPetInvite` fires on a new UID in a pet's `invitedIds` → pushes to the invitee. `onEventCreated` fires on a shared-pet event → pushes to `viewerIds` minus the creator. Invalid tokens are pruned on send failure.
 - The Android background channel is set via `default_notification_channel_id` meta-data in `AndroidManifest.xml`. Deploy with `firebase deploy --only functions` (requires Blaze plan). No Firestore rules change needed — tokens live on the user's own doc.
+
+### Forced update (minimum app version)
+
+Already implemented – don't re-add it. `config/app.minVersionCode` in Firestore (written from the admin panel via `AdminRepository.setMinVersionCode`, watched by `minVersionCodeProvider`) is compared in `_UpdateGate` (`lib/app.dart`) with `currentVersionCode` (from `PackageInfo.buildNumber`, set in `main()`). When the app is older, a non-dismissable `_UpdateRequiredScreen` opens the Play listing. It reacts live (stream), but `/config` is readable only when signed in, so signed-out users aren't blocked until they log in.
+
+### Crash reporting (Crashlytics)
+
+`_setUpCrashlytics()` in `main.dart` enables collection only in release builds (`!kDebugMode`), routes uncaught Flutter/platform errors to Crashlytics and sets the user identifier to the uid. Caught errors that end in a user-facing error message go through `reportError(error, stack, reason)` (`lib/core/services/error_reporter.dart`) – use it instead of a bare `debugPrint` in such `catch` blocks, with an English `reason`. Network errors (`isNetworkError`, `lib/core/utils/network_error.dart`) are only logged, not reported; `errorMessage(l10n, e)` picks "no connection" vs the generic error for snack bars. Device model, Android version and app version are attached by Crashlytics automatically. `build_release.sh` uploads the obfuscation symbols.
+
+### Offline saving and the pet photo queue
+
+Firestore writes are applied locally at once but their futures complete only on server ack, so forms wrap them in `saveWithTimeout` (10 s → `false` = queued offline, show `commonSavedOffline`). Cloud Storage has no offline queue, so the pet form never uploads photos itself: it writes the pet first (with a pet id fixed for the form's lifetime, so a re-save can't duplicate the pet), then hands the photo to `PetPhotoQueue` (`lib/features/pets/data/pet_photo_queue.dart`). The queue copies the file into app documents, persists the list in SharedPreferences, uploads in the background and then sets `photoUrl`; it retries every 30 s on network errors, every 5 min on other errors, on app resume and after a restart, and drops photos of deleted pets. UI shows a pending local photo via `petPhotoImage()` / `PetPhoto` (`lib/shared/widgets/pet_photo.dart`). **Requirement from the user: a failed photo must never prevent the pet from being saved** – a queueing error is caught separately and shows `petPhotoFailed`. Covered by `test/features/pets/data/pet_photo_queue_test.dart` and `test/features/pets/presentation/pet_form_screen_test.dart` (both include offline groups).
+
+Other offline details: user-facing errors use `errorMessage(l10n, e)` ("no connection" for network errors); the login screen shows `commonNoConnection` and doesn't count an offline failure towards the wrong-password lockout. `watchPets()` is wrapped in `skipEmptyCachedStart` (`pet_repository.dart`, `includeMetadataChanges: true` + `distinct`) – after a reinstall the local cache is empty and the first snapshot used to flash "no pets" before the server answered; it holds back an empty cache-only first snapshot until a server/non-empty one arrives or 4 s pass (genuinely offline). It is intentional – don't remove it as redundant.
+
+Android `minSdk` is 24 (Android 7.0).
 
 ### Localization
 

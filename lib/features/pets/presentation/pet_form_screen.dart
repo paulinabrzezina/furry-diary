@@ -60,6 +60,11 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
 
   bool get _isEditing => widget.petId != null;
 
+  /// Known up front for a new pet too – the photo queue needs it. Fixed for
+  /// the form's lifetime, so saving again after an error overwrites the same
+  /// pet instead of adding a duplicate.
+  late final String _petId = widget.petId ?? const Uuid().v4();
+
   @override
   void initState() {
     super.initState();
@@ -190,8 +195,7 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
       final userId = ref.read(authRepositoryProvider).currentUser?.uid;
       if (userId == null) throw StateError('User not authenticated');
       final photoQueue = ref.read(petPhotoQueueProvider.notifier);
-      // Known up front for a new pet too – the photo queue needs it.
-      final petId = widget.petId ?? const Uuid().v4();
+      final petId = _petId;
 
       final name = InputSanitizer.sanitizeRequired(_nameCtrl.text, maxLength: 50);
       final breed = InputSanitizer.sanitize(_breedCtrl.text, maxLength: 50);
@@ -251,18 +255,28 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
       // After the pet write: the queue skips photos of pets it can't find.
       // Storage has no offline queue, so the photo uploads in the background.
       final newPhoto = _newPhotoFile;
-      if (newPhoto != null) {
-        await photoQueue.enqueue(
-            petId: petId, userId: userId, source: newPhoto);
-      } else if (_photoRemoved) {
-        await photoQueue.remove(petId);
+      var photoFailed = false;
+      try {
+        if (newPhoto != null) {
+          await photoQueue.enqueue(
+              petId: petId, userId: userId, source: newPhoto);
+        } else if (_photoRemoved) {
+          await photoQueue.remove(petId);
+        }
+      } catch (e, st) {
+        // The pet is already saved – a photo that couldn't be queued (e.g.
+        // the cropped file is gone, no space left) must not fail the save.
+        reportError(e, st, 'pet photo queue failed');
+        photoFailed = true;
       }
 
-      if (!synced && mounted) {
+      if ((photoFailed || !synced) && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(newPhoto != null
-              ? l10n.petPhotoPending
-              : l10n.commonSavedOffline),
+          content: Text(photoFailed
+              ? l10n.petPhotoFailed
+              : newPhoto != null
+                  ? l10n.petPhotoPending
+                  : l10n.commonSavedOffline),
           behavior: SnackBarBehavior.floating,
         ));
       }
