@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -341,21 +342,10 @@ class CalendarSyncSettingsNotifier
     if (previous != null) await _removeEvents(previous);
   }
 
-  Future<void> _removeEvents(CalendarSyncSettings settings) async {
-    try {
-      final gateway = ref.read(calendarGatewayProvider);
-      if (!await gateway.hasPermission()) return;
-      await reconcileCalendar(
-        gateway: gateway,
-        calendarId: settings.calendarId,
-        owner: calendarOwnerFor(settings.uid),
-        entries: const [],
-        now: DateTime.now(),
-      );
-    } catch (e, st) {
-      reportError(e, st, 'calendar sync: cleanup failed');
-    }
-  }
+  /// Queued behind a sync that may still be running – otherwise that sync
+  /// could add events after the cleanup, and nothing would remove them.
+  Future<void> _removeEvents(CalendarSyncSettings settings) =>
+      ref.read(calendarSyncServiceProvider).remove(settings);
 }
 
 /// Whether this device has already offered calendar sync after sign-in.
@@ -379,39 +369,68 @@ Future<void> markCalendarSyncOffered() async {
 // ── driver ───────────────────────────────────────────────────────────────────
 
 /// Runs calendar reconciliations one at a time; while one runs only the
-/// latest request is kept (like ReminderSync).
+/// latest sync request is kept (like ReminderSync). Cleanups (sync turned
+/// off, calendar switched) are all kept and run before the next sync.
 class CalendarSync {
   CalendarSync(this._gateway);
 
   final CalendarGateway _gateway;
   ({CalendarSyncSettings settings, List<CalendarEntry> entries})? _queued;
+  final _cleanups = <(CalendarSyncSettings, Completer<void>)>[];
   bool _running = false;
 
   Future<void> apply(
       CalendarSyncSettings settings, List<CalendarEntry> entries) async {
     _queued = (settings: settings, entries: entries);
+    await _drain();
+  }
+
+  /// Removes the upcoming events [settings]' user added to its calendar,
+  /// after the sync in progress (if any). Completes once they are removed.
+  Future<void> remove(CalendarSyncSettings settings) {
+    // A sync of that calendar still waiting would add them back.
+    if (_queued?.settings.calendarId == settings.calendarId) _queued = null;
+    final done = Completer<void>();
+    _cleanups.add((settings, done));
+    _drain();
+    return done.future;
+  }
+
+  Future<void> _drain() async {
     if (_running) return;
     _running = true;
     try {
-      while (_queued != null) {
+      while (_cleanups.isNotEmpty || _queued != null) {
+        if (_cleanups.isNotEmpty) {
+          final (settings, done) = _cleanups.removeAt(0);
+          await _reconcile(settings, const [], 'calendar sync: cleanup failed');
+          done.complete();
+          continue;
+        }
         final request = _queued!;
         _queued = null;
-        try {
-          // Revoked in the system settings – nothing to do until granted.
-          if (!await _gateway.hasPermission()) continue;
-          await reconcileCalendar(
-            gateway: _gateway,
-            calendarId: request.settings.calendarId,
-            owner: calendarOwnerFor(request.settings.uid),
-            entries: request.entries,
-            now: DateTime.now(),
-          );
-        } catch (e, st) {
-          reportError(e, st, 'calendar sync failed');
-        }
+        await _reconcile(
+            request.settings, request.entries, 'calendar sync failed');
       }
     } finally {
       _running = false;
+    }
+  }
+
+  Future<void> _reconcile(CalendarSyncSettings settings,
+      List<CalendarEntry> entries, String reason) async {
+    try {
+      // Revoked in the system settings – nothing to do until granted.
+      if (!await _gateway.hasPermission()) return;
+      await reconcileCalendar(
+        gateway: _gateway,
+        calendarId: settings.calendarId,
+        owner: calendarOwnerFor(settings.uid),
+        entries: entries,
+        now: DateTime.now(),
+      );
+    } catch (e, st) {
+      reportError(e, st, reason);
     }
   }
 }

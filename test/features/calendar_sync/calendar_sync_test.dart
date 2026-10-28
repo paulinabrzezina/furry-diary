@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:furry_diary/features/calendar_sync/data/calendar_gateway.dart';
@@ -91,6 +93,19 @@ class FakeCalendar implements CalendarGateway {
   Future<void> delete(String calendarId, String eventId) async {
     deletes++;
     store.remove(eventId);
+  }
+}
+
+/// A calendar whose saves wait for [release] – a sync caught half-way.
+class SlowCalendar extends FakeCalendar {
+  final firstSaveStarted = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<void> save(String calendarId, DeviceCalendarEvent event) async {
+    if (!firstSaveStarted.isCompleted) firstSaveStarted.complete();
+    await release.future;
+    return super.save(calendarId, event);
   }
 }
 
@@ -401,6 +416,56 @@ void main() {
 
       expect(phone2.synced.single.title, '🐾 Burek – Booster');
       expect(phone2.synced, hasLength(1));
+    });
+  });
+
+  // ── driver ─────────────────────────────────────────────────────────────────
+
+  group('CalendarSync', () {
+    const settings = CalendarSyncSettings(
+        calendarId: 'cal', calendarName: 'Family', uid: ala);
+    // CalendarSync works from the real clock, so these entries do too.
+    final soon = DateTime.now().add(const Duration(days: 3));
+    List<CalendarEntry> entries(List<PetEvent> events) =>
+        computeCalendarEntries(
+          events: events,
+          templates: const [],
+          pets: [burek],
+          now: DateTime.now(),
+          productLabel: 'Product',
+        );
+
+    test('turning off while a sync is running leaves no events behind',
+        () async {
+      final cal = SlowCalendar();
+      final sync = CalendarSync(cal);
+      final running = sync.apply(settings,
+          entries([event('e1', at: soon), event('e2', at: soon)]));
+      await cal.firstSaveStarted.future; // the sync is half-way through
+
+      final removed = sync.remove(settings);
+      cal.release.complete();
+      await Future.wait([running, removed]);
+
+      expect(cal.saves, 2); // the running sync did add them…
+      expect(cal.synced, isEmpty); // …and the cleanup ran after it
+    });
+
+    test('a sync still waiting for the calendar is dropped by turning off',
+        () async {
+      final cal = SlowCalendar();
+      final sync = CalendarSync(cal);
+      final first = sync.apply(settings, entries([event('e1', at: soon)]));
+      await cal.firstSaveStarted.future;
+      // Queued behind the running one, then sync is turned off.
+      final second = sync.apply(
+          settings, entries([event('e1', at: soon), event('e2', at: soon)]));
+      final removed = sync.remove(settings);
+      cal.release.complete();
+      await Future.wait([first, second, removed]);
+
+      expect(cal.saves, 1); // e2 was never added
+      expect(cal.synced, isEmpty);
     });
   });
 

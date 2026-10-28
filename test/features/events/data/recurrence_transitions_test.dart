@@ -27,6 +27,8 @@ void main() {
       type: RecurrenceType.fixed, interval: 1, unit: RecurrenceUnit.days);
   const fixedWeekly = RecurrenceConfig(
       type: RecurrenceType.fixed, interval: 1, unit: RecurrenceUnit.weeks);
+  const fixedEvery2Days = RecurrenceConfig(
+      type: RecurrenceType.fixed, interval: 2, unit: RecurrenceUnit.days);
   const fixedEvery8h = RecurrenceConfig(
       type: RecurrenceType.fixed, interval: 8, unit: RecurrenceUnit.hours);
   const afterDone30d = RecurrenceConfig(
@@ -63,6 +65,17 @@ void main() {
       (await eventsCol().doc(id).get()).exists;
 
   Future<int> docCount() async => (await eventsCol().get()).docs.length;
+
+  /// Events other than the series [templateId] – the history its edits
+  /// left behind – as (time, done), sorted.
+  Future<List<(DateTime, bool)>> history(String templateId) async =>
+      (await eventsCol().get())
+          .docs
+          .where((d) => d.id != templateId)
+          .map(PetEvent.fromFirestore)
+          .map((e) => (e.dateTime, e.isDone))
+          .toList()
+        ..sort((a, b) => a.$1.compareTo(b.$1));
 
   /// Saves the form: [original] is what the form loaded, [edited] what it saves.
   Future<void> saveForm(PetEvent original, PetEvent edited) =>
@@ -396,6 +409,23 @@ void main() {
         (17, true),
         (24, false),
       ]);
+      // The dose of the 11th is no longer on the series – kept as history.
+      expect(await history(t.id), [(DateTime(2025, 4, 11, 9), true)]);
+    });
+
+    test('daily → every 2 days keeps a done dose off the new days as history',
+        () async {
+      final t = await seedTemplate(completions: ['2025-04-10', '2025-04-11']);
+      await saveForm(t, t.copyWith(recurrence: fixedEvery2Days));
+
+      final occ = await occurrences(
+          t.id, DateTime(2025, 4, 10), DateTime(2025, 4, 13, 23));
+      expect(occ.map((o) => (o.dateTime.day, o.isDone)), [
+        (10, true),
+        (12, false),
+      ]);
+      expect(await history(t.id), [(DateTime(2025, 4, 11, 9), true)]);
+      expect((await load(t.id)).recurrenceCompletions, ['2025-04-10']);
     });
 
     test(
@@ -414,6 +444,8 @@ void main() {
         expect(occ.first.isDone, isTrue,
             reason: 'hourly completion keys do not match the daily key');
         expect(occ[1].isDone, isFalse);
+        // The 16:00 dose isn't on the daily series – kept as history.
+        expect(await history(t.id), [(DateTime(2025, 4, 10, 16), true)]);
       },
     );
 
@@ -517,6 +549,67 @@ void main() {
           [DateTime(2025, 4, 11, 1), DateTime(2025, 4, 11, 9)]);
     });
 
+    test('every 8 h shifted by an hour keeps a deleted dose deleted',
+        () async {
+      for (final done in [const <String>[], ['2025-04-10T08:00']]) {
+        final t = await seedTemplate(
+          id: 'tmpl-${done.length}',
+          start: DateTime(2025, 4, 10, 8),
+          recurrence: fixedEvery8h,
+          completions: done,
+          exceptions: ['2025-04-11T00:00'],
+        );
+        await saveForm(t, t.copyWith(dateTime: DateTime(2025, 4, 10, 9)));
+
+        final occ = await occurrences(
+            t.id, DateTime(2025, 4, 10, 12), DateTime(2025, 4, 11, 12));
+        expect(occ.map((o) => o.dateTime),
+            [DateTime(2025, 4, 10, 17), DateTime(2025, 4, 11, 9)],
+            reason: 'the 01:00 dose replaces the deleted 00:00 one '
+                '(${done.length} done)');
+        expect((await load(t.id)).recurrenceExceptions,
+            isNot(contains('2025-04-11T00:00')));
+      }
+    });
+
+    test('a form opened before a co-owner moved the series moves nothing',
+        () async {
+      final t = await seedTemplate(completions: ['2025-04-10']);
+      // The co-owner moves the series to 18:00 and ticks the 11th…
+      await saveForm(t, t.copyWith(dateTime: DateTime(2025, 4, 10, 18)));
+      await repo.markAsDone((await occurrences(
+              t.id, DateTime(2025, 4, 11), DateTime(2025, 4, 11, 23)))
+          .single);
+      // …while this form still shows 9:00; only the title is changed.
+      await saveForm(t, t.copyWith(title: 'Antibiotic'));
+
+      final stored = await load(t.id);
+      expect((stored.title, stored.dateTime),
+          ('Antibiotic', DateTime(2025, 4, 10, 18)));
+      expect(stored.recurrenceCompletions, ['2025-04-11'],
+          reason: 'the tick stays on the series, not turned into history');
+      expect(await history(t.id), [(DateTime(2025, 4, 10, 9), true)],
+          reason: 'only the co-owner\'s move made history');
+    });
+
+    test('a form opened before a co-owner changed the rule keeps their ticks',
+        () async {
+      final t = await seedTemplate(
+          start: DateTime(2025, 4, 10, 8), recurrence: fixedEvery8h);
+      // The co-owner makes it daily and ticks the 11th…
+      await saveForm(t, t.copyWith(recurrence: fixedDaily));
+      await repo.markAsDone((await occurrences(
+              t.id, DateTime(2025, 4, 11), DateTime(2025, 4, 11, 23)))
+          .single);
+      // …while this form still shows "every 8 h"; only the title is changed.
+      await saveForm(t, t.copyWith(title: 'Antibiotic'));
+
+      final stored = await load(t.id);
+      expect((stored.title, stored.recurrence), ('Antibiotic', fixedDaily));
+      expect(stored.recurrenceCompletions, ['2025-04-11']);
+      expect(await history(t.id), isEmpty);
+    });
+
     test('a series with nothing done just moves', () async {
       final t = await seedTemplate();
       await saveForm(t, t.copyWith(dateTime: DateTime(2025, 4, 10, 18)));
@@ -537,6 +630,58 @@ void main() {
       await saveForm(t, t.copyWith(recurrence: fixedWeekly));
 
       expect((await load(t.id)).recurrenceCompletions, ['2025-04-10']);
+    });
+  });
+
+  // ── deleting a series ──────────────────────────────────────────────────────
+
+  group('deleting a series with split-off doses', () {
+    /// A daily series whose time was changed after the 10th and 11th were
+    /// done – those two are now history events.
+    Future<PetEvent> movedSeries() async {
+      final t = await seedTemplate(completions: ['2025-04-10', '2025-04-11']);
+      await saveForm(t, t.copyWith(dateTime: DateTime(2025, 4, 10, 18)));
+      expect(await history(t.id), hasLength(2));
+      return load(t.id);
+    }
+
+    test('the whole series takes its history with it', () async {
+      final t = await movedSeries();
+      await repo.deleteSeries(t.id);
+      expect(await docCount(), 0);
+    });
+
+    test('"from here" removes the history from that moment on only',
+        () async {
+      final t = await movedSeries();
+      await repo.deleteSeriesFromDate(t.id, DateTime(2025, 4, 11, 9));
+
+      expect(await history(t.id), [(DateTime(2025, 4, 10, 9), true)]);
+      expect(await raw(t.id), containsPair('seriesHistory', hasLength(1)));
+    });
+
+    test('a single occurrence leaves the history alone', () async {
+      final t = await movedSeries();
+      final next = (await occurrences(
+              t.id, DateTime(2025, 4, 12), DateTime(2025, 4, 12, 23)))
+          .single;
+      await repo.deleteOccurrence(next);
+      expect(await history(t.id), hasLength(2));
+    });
+
+    test('a history dose deleted on its own doesn\'t block it', () async {
+      final t = await movedSeries();
+      final dose = (await eventsCol().get()).docs.firstWhere((d) => d.id != t.id);
+      await repo.deleteEvent(PetEvent.fromFirestore(dose));
+
+      await repo.deleteSeries(t.id);
+      expect(await docCount(), 0);
+    });
+
+    test('a series turned into a one-off forgets its history', () async {
+      final t = await movedSeries();
+      await saveForm(t, t.copyWith(recurrence: afterDone30d));
+      expect(await raw(t.id), isNot(contains('seriesHistory')));
     });
   });
 

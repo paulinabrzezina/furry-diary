@@ -202,8 +202,7 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
   /// Edits the event – for a series occurrence, the whole series (template).
   Future<void> _edit(PetEvent e) async {
     if (!e.isVirtual) {
-      context.push(AppRoutes.eventEdit.replaceFirst(':eventId', e.id), extra: e);
-      return;
+      return _openForm(AppRoutes.eventEdit.replaceFirst(':eventId', e.id), e);
     }
     // Pass the loaded template as extra so the form has the data. Without it
     // the form opened in "add" mode and saving created a new event, so wait
@@ -226,10 +225,20 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
       ));
       return;
     }
-    context.push(
-      AppRoutes.eventEdit.replaceFirst(':eventId', e.templateId!),
-      extra: template,
+    // The occurrence goes along, so the form's delete can offer "this
+    // occurrence" and "from here" too.
+    final at = Uri.encodeQueryComponent(e.dateTime.toIso8601String());
+    return _openForm(
+      '${AppRoutes.eventEdit.replaceFirst(':eventId', e.templateId!)}?at=$at',
+      template,
     );
+  }
+
+  /// Opens the edit form. Deleted there → this screen would show what is
+  /// gone, so it closes too.
+  Future<void> _openForm(String location, PetEvent event) async {
+    final deleted = await context.push<bool>(location, extra: event);
+    if (deleted == true && mounted) context.pop();
   }
 
   Future<void> _delete(PetEvent e) async {

@@ -203,7 +203,7 @@ class PetRepository implements IPetRepository {
   /// Events and weights are deleted in batches of ≤500 (the batch limit), and the
   /// pet document – LAST. This way even an interrupted deletion won't leave
   /// orphaned events (an orphaned event would break the co-owners'
-  /// `watchAllVisible` stream). An additional safety net is the
+  /// `viewerIds` queries). An additional safety net is the
   /// `onPetDeleted` Cloud Function, which cleans up leftovers after every deletion.
   @override
   Future<void> deletePet(String petId) async {

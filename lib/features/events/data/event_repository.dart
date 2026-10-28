@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/providers/auth_provider.dart';
+import '../../../core/services/error_reporter.dart';
 import '../../../core/services/notification_service.dart';
 import '../domain/event_model.dart';
 import '../domain/event_type.dart';
@@ -333,8 +334,11 @@ class EventRepository implements IEventRepository {
         ? await _storedEvent(event.id)
         : null;
 
-    // Series bookkeeping written alongside the form fields.
+    // Series bookkeeping written alongside the form fields. Removals go in a
+    // separate update first – Firestore can't add to and remove from one
+    // array in a single update.
     final seriesChanges = <String, dynamic>{};
+    final seriesRemovals = <String, dynamic>{};
     var history = const <PetEvent>[];
 
     if (leavesSeries) {
@@ -357,6 +361,8 @@ class EventRepository implements IEventRepository {
         'recurrenceExceptions': const <String>[],
         'recurrenceCompletions': const <String>[],
         'recurrenceDoneAt': const <String, dynamic>{},
+        // No series any more – deleting the event leaves the history alone.
+        _historyField: FieldValue.delete(),
       });
     } else if (becomesSeries && stored != null && stored.isDone) {
       // A done one-off / afterDone event turned into a fixed series: its
@@ -369,24 +375,28 @@ class EventRepository implements IEventRepository {
         'isDone': false,
         'doneAt': null,
       });
-    } else if (shouldBeTemplate &&
-        stored != null &&
-        stored.isTemplate &&
-        stored.recurrenceCompletions.isNotEmpty &&
-        updated.dateTime != stored.dateTime) {
-      // The series moved in time (e.g. another time of day). Done doses take
-      // their time from the template, so they would move with it – but they
-      // already happened. They stay as done one-off events (history) with
-      // their original time and details; only pending occurrences move.
-      history = await _doneOccurrencesOf(stored, stored);
-      seriesChanges.addAll(_frozenDoses(stored, updated));
-    } else if (shouldBeTemplate &&
-        stored?.recurrence?.unit == RecurrenceUnit.hours &&
-        rec.unit != RecurrenceUnit.hours) {
-      // Hourly → day-based series: hourly keys ("2025-04-10T08:00") don't
-      // match date keys, so ticked and deleted doses would be lost. Carry
-      // over those that are still occurrences of the new series.
-      seriesChanges.addAll(_rekeyedSeries(stored!, updated));
+    } else if (shouldBeTemplate && stored != null && stored.isTemplate) {
+      // Only a time or rule picked in the form changes the series. A form
+      // opened before a co-owner changed it still holds the old values –
+      // they must neither undo the change nor count as one.
+      final moved = updated.dateTime != (original?.dateTime ?? stored.dateTime);
+      final newRule = rec != (original?.recurrence ?? stored.recurrence);
+      if (!moved) updated = updated.copyWith(dateTime: stored.dateTime);
+      if (!newRule) updated = updated.copyWith(recurrence: stored.recurrence);
+      if (moved || newRule) {
+        final reshaped = _reshapedSeries(stored, updated, moved: moved);
+        // The doses happened with the old details.
+        history = await _doneOccurrencesOf(stored, stored,
+            keys: reshaped.historyKeys);
+        seriesRemovals.addAll(reshaped.removals);
+        seriesChanges.addAll(reshaped.changes);
+        // They still belong to the series: deleting it (whole, or from a
+        // date on) deletes them too.
+        for (final h in history) {
+          seriesChanges['$_historyField.${h.id}'] =
+              Timestamp.fromDate(h.dateTime);
+        }
+      }
     }
 
     if (updated.notificationId != null) {
@@ -395,7 +405,7 @@ class EventRepository implements IEventRepository {
 
     int? notificationId;
     if (shouldBeTemplate) {
-      final nextDate = rec.nextOccurrenceFrom(
+      final nextDate = updated.recurrence!.nextOccurrenceFrom(
         templateDateTime: updated.dateTime,
         from: DateTime.now(),
         exceptions: updated.recurrenceExceptions,
@@ -453,6 +463,9 @@ class EventRepository implements IEventRepository {
         count = 0;
       }
     }
+    if (seriesRemovals.isNotEmpty) {
+      batch.update(_collection.doc(event.id), seriesRemovals);
+    }
     batch.update(_collection.doc(event.id), changes);
     await batch.commit();
   }
@@ -460,20 +473,27 @@ class EventRepository implements IEventRepository {
   /// Field on a template: occurrence key → when that occurrence was done.
   static const _doneAtField = 'recurrenceDoneAt';
 
+  /// Field on a template: id → time of the done doses split off from the
+  /// series as one-off events (history) when it was moved or got another
+  /// rule. Read only when the series is deleted.
+  static const _historyField = 'seriesHistory';
+
   Future<PetEvent?> _storedEvent(String id) async {
     final doc = await _collection.doc(id).get();
     return doc.exists ? PetEvent.fromFirestore(doc) : null;
   }
 
   /// Done doses of a fixed series as done one-off events, with the details of
-  /// [updated] – kept when the series stops being fixed or moves in time.
-  Future<List<PetEvent>> _doneOccurrencesOf(
-      PetEvent template, PetEvent updated) async {
+  /// [updated] – kept when the series stops being fixed, moves in time or
+  /// gets a rule they no longer fit. [keys]: only these doses (default all).
+  Future<List<PetEvent>> _doneOccurrencesOf(PetEvent template, PetEvent updated,
+      {List<String>? keys}) async {
     final rec = template.recurrence;
-    if (rec == null || template.recurrenceCompletions.isEmpty) return const [];
+    keys ??= template.recurrenceCompletions;
+    if (rec == null || keys.isEmpty) return const [];
     final viewerIds = await _viewerIdsFor(updated.petId);
     final result = <PetEvent>[];
-    for (final key in template.recurrenceCompletions) {
+    for (final key in keys) {
       final dt = RecurrenceConfig.dateTimeFromKey(key, template.dateTime);
       if (dt == null) continue;
       result.add(PetEvent(
@@ -515,70 +535,78 @@ class EventRepository implements IEventRepository {
     );
   }
 
-  /// Removes the done doses of [stored] from the edited series ([updated])
-  /// once they are kept as history, and deletes the occurrences of the new
-  /// series that take their place – otherwise the day a dose was done would
-  /// show it twice (done at the old time, pending at the new one). Removed
-  /// by key, never replaced: concurrent ticks by a co-owner survive.
-  Map<String, dynamic> _frozenDoses(PetEvent stored, PetEvent updated) {
-    final rec = updated.recurrence!;
-    final keys = stored.recurrenceCompletions;
-    final slots = <String>{};
-    for (final key in keys) {
-      final done = RecurrenceConfig.dateTimeFromKey(key, stored.dateTime);
-      if (done == null) continue;
-      if (rec.unit != RecurrenceUnit.hours) {
-        // Day-based: the occurrence on the same day.
-        slots.add(rec.occurrenceKey(done));
-        continue;
-      }
-      // Hourly: the nearest dose of the new series.
-      final half = Duration(minutes: (rec.interval < 1 ? 1 : rec.interval) * 30);
-      final near = rec.generateOccurrencesForRange(
-        templateDateTime: updated.dateTime,
-        from: done.subtract(half),
-        to: done.add(half),
-      );
-      if (near.isEmpty) continue;
-      final nearest = near.reduce((a, b) =>
-          a.difference(done).abs() <= b.difference(done).abs() ? a : b);
-      slots.add(rec.occurrenceKey(nearest));
-    }
-    return {
-      'recurrenceCompletions': FieldValue.arrayRemove(keys),
-      for (final key in keys) '$_doneAtField.$key': FieldValue.delete(),
-      if (slots.isNotEmpty)
-        'recurrenceExceptions': FieldValue.arrayUnion(slots.toList()),
-    };
-  }
-
-  /// Completions, exceptions and done times of an hourly series re-keyed
-  /// for the edited day-based series ([updated]) – only those that are
-  /// occurrences of the new series. Added, never replaced: concurrent ticks
+  /// How the done and deleted doses of [stored] carry over to the edited
+  /// series [updated] (moved in time and/or with another rule):
+  /// - a done dose that is still an occurrence of the new series stays
+  ///   ticked (re-keyed when the key format changes, hourly ↔ day-based),
+  /// - any other done dose becomes history ([historyKeys], see
+  ///   [_doneOccurrencesOf]) – a moved series keeps none, as done doses take
+  ///   their time from the template and would move with it,
+  /// - a moved series skips the slots that take the place of its done doses
+  ///   (otherwise the day shows the dose twice: done at the old time, pending
+  ///   at the new one), and its deleted doses stay deleted at their new slot.
+  /// Keys are added and removed one by one, never replaced: concurrent ticks
   /// by a co-owner survive.
-  Map<String, dynamic> _rekeyedSeries(PetEvent stored, PetEvent updated) {
+  ({
+    List<String> historyKeys,
+    Map<String, dynamic> removals,
+    Map<String, dynamic> changes,
+  }) _reshapedSeries(PetEvent stored, PetEvent updated, {required bool moved}) {
     final rec = updated.recurrence!;
-    String? rekey(String key) {
+    bool isOccurrence(DateTime dt) => rec
+        .generateOccurrencesForRange(
+            templateDateTime: updated.dateTime, from: dt, to: dt)
+        .isNotEmpty;
+
+    final historyKeys = <String>[];
+    final removedCompletions = <String>{};
+    final completions = <String>{};
+    final removedExceptions = <String>{};
+    final exceptions = <String>{};
+    final removals = <String, dynamic>{};
+    final changes = <String, dynamic>{};
+
+    for (final key in stored.recurrenceCompletions) {
       final dt = RecurrenceConfig.dateTimeFromKey(key, stored.dateTime);
-      if (dt == null) return null;
-      final isOccurrence = rec
-          .generateOccurrencesForRange(
-              templateDateTime: updated.dateTime, from: dt, to: dt)
-          .isNotEmpty;
-      return isOccurrence ? rec.occurrenceKey(dt) : null;
+      if (dt == null) continue;
+      if (!moved && isOccurrence(dt)) {
+        final newKey = rec.occurrenceKey(dt);
+        if (newKey == key) continue;
+        completions.add(newKey);
+        final at = stored.recurrenceDoneAt[key];
+        if (at != null) {
+          changes['$_doneAtField.$newKey'] = Timestamp.fromDate(at);
+        }
+      } else {
+        historyKeys.add(key);
+        final slot = moved ? _slotFor(updated, dt) : null;
+        if (slot != null) exceptions.add(slot);
+      }
+      removedCompletions.add(key);
+      removals['$_doneAtField.$key'] = FieldValue.delete();
     }
 
-    final completions = <String>{};
-    final changes = <String, dynamic>{};
-    for (final key in stored.recurrenceCompletions) {
-      final newKey = rekey(key);
-      if (newKey == null) continue;
-      completions.add(newKey);
-      final at = stored.recurrenceDoneAt[key];
-      if (at != null) changes['$_doneAtField.$newKey'] = Timestamp.fromDate(at);
+    for (final key in stored.recurrenceExceptions) {
+      final dt = RecurrenceConfig.dateTimeFromKey(key, stored.dateTime);
+      if (dt == null) continue;
+      final newKey = moved
+          ? _slotFor(updated, dt)
+          : isOccurrence(dt)
+              ? rec.occurrenceKey(dt)
+              : null;
+      if (newKey == null || newKey == key) continue;
+      exceptions.add(newKey);
+      removedExceptions.add(key);
     }
-    final exceptions =
-        stored.recurrenceExceptions.map(rekey).whereType<String>().toSet();
+
+    if (removedCompletions.isNotEmpty) {
+      removals['recurrenceCompletions'] =
+          FieldValue.arrayRemove(removedCompletions.toList());
+    }
+    if (removedExceptions.isNotEmpty) {
+      removals['recurrenceExceptions'] =
+          FieldValue.arrayRemove(removedExceptions.toList());
+    }
     if (completions.isNotEmpty) {
       changes['recurrenceCompletions'] =
           FieldValue.arrayUnion(completions.toList());
@@ -587,7 +615,26 @@ class EventRepository implements IEventRepository {
       changes['recurrenceExceptions'] =
           FieldValue.arrayUnion(exceptions.toList());
     }
-    return changes;
+    return (historyKeys: historyKeys, removals: removals, changes: changes);
+  }
+
+  /// Key of the occurrence of [updated]'s series that takes the place of a
+  /// dose of the old series at [dt]: the one on the same day for a
+  /// day-based series, the nearest one (within half an interval) for an
+  /// hourly one; null if there is none.
+  String? _slotFor(PetEvent updated, DateTime dt) {
+    final rec = updated.recurrence!;
+    if (rec.unit != RecurrenceUnit.hours) return rec.occurrenceKey(dt);
+    final half = Duration(minutes: (rec.interval < 1 ? 1 : rec.interval) * 30);
+    final near = rec.generateOccurrencesForRange(
+      templateDateTime: updated.dateTime,
+      from: dt.subtract(half),
+      to: dt.add(half),
+    );
+    if (near.isEmpty) return null;
+    final nearest = near.reduce(
+        (a, b) => a.difference(dt).abs() <= b.difference(dt).abs() ? a : b);
+    return rec.occurrenceKey(nearest);
   }
 
   /// Event fields edited in the event form.
@@ -793,10 +840,15 @@ class EventRepository implements IEventRepository {
     });
   }
 
-  /// Removes the entire series (deletes the template).
+  /// Removes the entire series (deletes the template), with the done doses
+  /// split off from it (see [_historyField]).
   @override
   Future<void> deleteSeries(String templateId) async {
-    await _collection.doc(templateId).delete();
+    final history = await _seriesHistory(templateId);
+    await Future.wait([
+      for (final id in history.keys) _deleteHistoryDose(id),
+      _collection.doc(templateId).delete(),
+    ]);
   }
 
   /// Removes the series from a given occurrence on – sets endDate on the
@@ -811,10 +863,47 @@ class EventRepository implements IEventRepository {
     if (newEnd.hour == 0 && newEnd.minute == 0 && newEnd.second == 0) {
       newEnd = newEnd.subtract(const Duration(seconds: 1));
     }
-    await _collection.doc(templateId).update({
-      'recurrence.endDate': Timestamp.fromDate(newEnd),
-    });
+    // Done doses split off from the series go from the same moment on, like
+    // the ones still on it (hidden past the end date).
+    final history = await _seriesHistory(templateId);
+    final later = [
+      for (final MapEntry(key: id, value: at) in history.entries)
+        if (!at.isBefore(fromDate)) id,
+    ];
+    await Future.wait([
+      for (final id in later) _deleteHistoryDose(id),
+      _collection.doc(templateId).update({
+        'recurrence.endDate': Timestamp.fromDate(newEnd),
+        for (final id in later) '$_historyField.$id': FieldValue.delete(),
+      }),
+    ]);
   }
+
+  /// The series' split-off done doses (id → time); empty if the template
+  /// can't be read (e.g. offline and not cached) – the series still goes.
+  Future<Map<String, DateTime>> _seriesHistory(String templateId) async {
+    try {
+      final data = (await _collection.doc(templateId).get()).data();
+      final map = data?[_historyField];
+      if (map is! Map) return const {};
+      return {
+        for (final MapEntry(:key, :value) in map.entries)
+          if (value is Timestamp) key as String: value.toDate(),
+      };
+    } catch (e, st) {
+      reportError(e, st, 'reading series history failed');
+      return const {};
+    }
+  }
+
+  /// Deletes one split-off dose. It may be gone already (deleted on its own),
+  /// which the rules reject – that must not fail deleting the series.
+  Future<void> _deleteHistoryDose(String id) =>
+      _collection.doc(id).delete().catchError((Object e, StackTrace st) {
+        if (e is! FirebaseException || e.code != 'permission-denied') {
+          reportError(e, st, 'deleting a series history dose failed');
+        }
+      });
 
   @override
   Future<void> deleteEvent(PetEvent event) async {

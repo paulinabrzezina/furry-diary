@@ -60,7 +60,7 @@ Design decisions worth a look:
 - **Security rules as the source of truth.** Events and weights live in shared top-level collections. Access is authorized through the pet document (`uid in pets/{petId}.ownerIds`), so a co-owner gains access the moment they accept an invite. The rules validate authorship, block privilege escalation and only let clients *shrink* the owner list.
 - **Invitations without user enumeration.** Inviting by e-mail goes through a callable Cloud Function. It looks the address up server-side and answers the same way whether the account exists or not.
 - **Recurring events generated on the client.** A recurring event is stored once as a template. Occurrences are generated in memory for the visible date range, and completions and skips are stored on the template. This keeps Firestore reads low.
-- **One listener for all views.** A single `events` query feeds the home screen, calendar and pet details; the rest is derived client-side.
+- **Few, narrow listeners.** The home screen, reminders and calendar sync share one query (recent and upcoming events visible to the user) plus one for series templates; the monthly calendar and the pet screen have their own queries, so the full history is available without loading it all. Upcoming, overdue and series occurrences are derived client-side.
 - **Reminder reconciliation.** `ReminderSync` keeps the 50 nearest reminders scheduled on the device, including events added by co-owners. It reschedules them on every data change and clears them on sign-out.
 - **Calendar sync without a server.** Events are written to the device calendar (Android syncs it to Google Calendar), so no OAuth verification is needed. Each copy carries a marker in its description (event key, writer, random tag). Every device reconciles from those markers alone, which makes reinstalls and second phones pick up existing events, and lets co-owners sharing one calendar converge on a single copy deterministically.
 - **Offline-first saving.** Firestore queues writes offline, so forms wait at most 10 s for the server and then close with a "saved on this device" message. Cloud Storage has no offline queue, so pet photos go through a persisted upload queue (`PetPhotoQueue`): the pet is saved at once, and the photo uploads in the background, even after an app restart. A photo that fails never blocks saving the pet. Without a connection the user sees "No internet connection" instead of a generic error, and a sign-in attempt that fails offline doesn't count towards the wrong-password lockout.
@@ -68,7 +68,7 @@ Design decisions worth a look:
 
 ## Tests
 
-- **~280 Flutter tests** – repositories, recurrence logic, reminder sync, calendar sync, migration, the offline photo queue, widgets (including offline saving).
+- **~290 Flutter tests** – repositories, recurrence logic, reminder sync, calendar sync, migration, the offline photo queue, widgets (including offline saving).
 - **~100 backend tests** – Firestore and Storage security rules, end-to-end sharing and account deletion flows on the Firebase emulators, plus Cloud Functions logic.
 
 ```bash

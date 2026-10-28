@@ -324,7 +324,11 @@ GoRouter appRouter(AppRouterRef ref) {
         path: AppRoutes.eventEdit,
         pageBuilder: (_, state) => _slidePage(
           state.pageKey,
-          EventFormScreen(initialEvent: state.extra as PetEvent?),
+          EventFormScreen(
+            initialEvent: state.extra as PetEvent?,
+            occurrenceAt:
+                DateTime.tryParse(state.uri.queryParameters['at'] ?? ''),
+          ),
         ),
       ),
       GoRoute(

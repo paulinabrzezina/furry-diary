@@ -32,12 +32,17 @@ class EventFormScreen extends ConsumerStatefulWidget {
     this.initialEvent,
     this.preselectedPetId,
     this.preselectedDate,
+    this.occurrenceAt,
   });
 
   /// Passed when editing – data immediately available, without loading from Firestore.
   final PetEvent? initialEvent;
   final String? preselectedPetId;
   final DateTime? preselectedDate;
+
+  /// The occurrence a series was opened from (route `at` parameter) – lets
+  /// delete offer "this occurrence" and "from here", not only the series.
+  final DateTime? occurrenceAt;
 
   @override
   ConsumerState<EventFormScreen> createState() => _EventFormScreenState();
@@ -285,37 +290,63 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
   Future<void> _confirmDelete(
       BuildContext context, AppLocalizations l10n) async {
     if (_event == null) return;
-    // Fixed series template → show 3 options
+    // Fixed series template → the same options as on an occurrence's screen;
+    // "this one" and "from here" need the occurrence the form was opened from.
     if (_event!.isTemplate) {
       final repo = ref.read(eventRepositoryProvider);
+      final template = _event!;
+      final at = widget.occurrenceAt;
+      Widget option(BuildContext sheet, IconData icon, String label,
+              Future<void> Function() delete) =>
+          ListTile(
+            leading: Icon(icon),
+            title: Text(label),
+            onTap: () async {
+              Navigator.pop(sheet);
+              final confirm = await showDialog<bool>(
+                context: context,
+                builder: (dCtx) => AlertDialog(
+                  title: Text(l10n.commonConfirmDelete),
+                  actions: [
+                    DialogActions(
+                      cancelLabel: l10n.commonCancel,
+                      actionLabel: l10n.commonDelete,
+                      onCancel: () => Navigator.pop(dCtx, false),
+                      onAction: () => Navigator.pop(dCtx, true),
+                    ),
+                  ],
+                ),
+              );
+              if (confirm != true || !mounted) return;
+              await _runDelete(l10n, delete);
+            },
+          );
       await showModalBottomSheet<void>(
         context: context,
         builder: (ctx) => SafeArea(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              ListTile(
-                leading: const Icon(Icons.delete_forever_outlined),
-                title: Text(l10n.eventDeleteSeries),
-                onTap: () async {
-                  Navigator.pop(ctx);
-                  final confirm = await showDialog<bool>(
-                    context: context,
-                    builder: (dCtx) => AlertDialog(
-                      title: Text(l10n.commonConfirmDelete),
-                      actions: [
-                        DialogActions(
-                          cancelLabel: l10n.commonCancel,
-                          actionLabel: l10n.commonDelete,
-                          onCancel: () => Navigator.pop(dCtx, false),
-                          onAction: () => Navigator.pop(dCtx, true),
-                        ),
-                      ],
-                    ),
-                  );
-                  if (confirm != true || !mounted) return;
-                  await _runDelete(l10n, () => repo.deleteSeries(_event!.id));
-                },
+              if (at != null) ...[
+                option(
+                  ctx,
+                  Icons.delete_outline,
+                  l10n.eventDeleteOccurrence,
+                  () => repo.deleteOccurrence(template.copyWith(
+                      dateTime: at, templateId: template.id, isTemplate: false)),
+                ),
+                option(
+                  ctx,
+                  Icons.remove_circle_outline,
+                  l10n.eventDeleteFromHere,
+                  () => repo.deleteSeriesFromDate(template.id, at),
+                ),
+              ],
+              option(
+                ctx,
+                Icons.delete_forever_outlined,
+                l10n.eventDeleteSeries,
+                () => repo.deleteSeries(template.id),
               ),
             ],
           ),
@@ -351,7 +382,8 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
       AppLocalizations l10n, Future<void> Function() delete) async {
     try {
       await saveWithTimeout(delete());
-      if (mounted) context.pop();
+      // true = deleted: the event's screen below closes too.
+      if (mounted) context.pop(true);
     } catch (e, st) {
       reportError(e, st, 'event delete failed');
       if (mounted) {
