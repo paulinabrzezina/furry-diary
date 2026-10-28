@@ -40,3 +40,9 @@
 -keep,allowobfuscation,allowshrinking class com.google.gson.reflect.TypeToken
 -keep,allowobfuscation,allowshrinking class * extends com.google.gson.reflect.TypeToken
 -keep class com.dexterous.** { *; }
+
+# device_calendar – calendars/events are sent to Dart as Gson JSON. Without
+# this R8 renames the model fields, Dart gets calendars without an id and the
+# app reports "no calendar" in release builds only.
+# Source: device_calendar README (issue #99)
+-keep class com.builttoroam.devicecalendar.** { *; }
