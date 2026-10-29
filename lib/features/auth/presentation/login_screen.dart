@@ -9,6 +9,7 @@ import '../../../shared/widgets/dialog_actions.dart';
 import '../../../shared/widgets/gradient_button.dart';
 
 import '../../../core/router/app_router.dart';
+import '../../../core/services/error_reporter.dart';
 import '../../../core/utils/network_error.dart';
 import '../../../l10n/app_localizations.dart';
 import '../data/auth_repository.dart';
@@ -429,6 +430,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       BuildContext context, AppLocalizations l10n) async {
     final ctrl = TextEditingController(text: _emailCtrl.text);
     final formKey = GlobalKey<FormState>();
+    var sending = false;
     await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -450,26 +452,59 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           ),
         ),
         actions: [
-          DialogActions(
-            cancelLabel: l10n.commonCancel,
-            actionLabel: l10n.authResetPasswordButton,
-            onCancel: () => Navigator.pop(ctx),
-            onAction: () async {
-              if (!formKey.currentState!.validate()) return;
-              final messenger = ScaffoldMessenger.of(context);
-              await ref
-                  .read(authRepositoryProvider)
-                  .sendPasswordResetEmail(ctrl.text.trim());
-              if (ctx.mounted) Navigator.pop(ctx);
-              if (mounted) {
-                messenger.showSnackBar(
-                  SnackBar(content: Text(l10n.authResetPasswordSent)),
-                );
-              }
-            },
+          StatefulBuilder(
+            builder: (ctx, setDialogState) => DialogActions(
+              cancelLabel: l10n.commonCancel,
+              actionLabel: l10n.authResetPasswordButton,
+              loading: sending,
+              onCancel: () => Navigator.pop(ctx),
+              onAction: () async {
+                if (!formKey.currentState!.validate()) return;
+                final messenger = ScaffoldMessenger.of(context);
+                setDialogState(() => sending = true);
+                final error = await _sendPasswordReset(ctrl.text.trim(), l10n);
+                if (ctx.mounted) setDialogState(() => sending = false);
+                if (error != null) {
+                  // Keep the dialog open so the user can retry.
+                  messenger.showSnackBar(SnackBar(content: Text(error)));
+                  return;
+                }
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) {
+                  messenger.showSnackBar(
+                    SnackBar(content: Text(l10n.authResetPasswordSent)),
+                  );
+                }
+              },
+            ),
           ),
         ],
       ),
     );
+  }
+
+  /// Sends the reset e-mail; returns an error message, or null on success.
+  Future<String?> _sendPasswordReset(
+      String email, AppLocalizations l10n) async {
+    try {
+      await ref.read(authRepositoryProvider).sendPasswordResetEmail(email);
+      return null;
+    } on FirebaseAuthException catch (e, st) {
+      switch (e.code) {
+        // Same answer as for an existing account – don't reveal which
+        // e-mails are registered.
+        case 'user-not-found':
+          return null;
+        case 'invalid-email':
+          return l10n.authErrorInvalidEmail;
+        case 'too-many-requests':
+          return l10n.authTooManyAttemptsBlocked;
+      }
+      reportError(e, st, 'Password reset e-mail failed');
+      return errorMessage(l10n, e);
+    } catch (e, st) {
+      reportError(e, st, 'Password reset e-mail failed');
+      return errorMessage(l10n, e);
+    }
   }
 }

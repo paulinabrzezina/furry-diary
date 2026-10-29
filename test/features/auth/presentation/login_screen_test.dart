@@ -171,4 +171,59 @@ void main() {
       expect(find.text('Authentication error. Please try again.'), findsOneWidget);
     });
   });
+
+  // ── password reset ─────────────────────────────────────────────────────────
+
+  group('password reset', () {
+    Future<void> sendReset(WidgetTester tester) async {
+      await tester.pumpWidget(buildLogin());
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField).first, 'user@test.com');
+      await tester.tap(find.text('Forgot password?'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Send link'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('closes the dialog and confirms on success', (tester) async {
+      await sendReset(tester);
+
+      verify(() => mockAuth.sendPasswordResetEmail('user@test.com')).called(1);
+      expect(find.text('Send link'), findsNothing);
+      expect(find.text('Password reset e-mail sent.'), findsOneWidget);
+    });
+
+    testWidgets('shows an error and keeps the dialog on an internal error',
+        (tester) async {
+      // Seen in Crashlytics: an uncaught internal error crashed the app.
+      when(() => mockAuth.sendPasswordResetEmail(any())).thenThrow(
+          FirebaseAuthException(
+              code: 'unknown', message: 'An internal error has occurred.'));
+
+      await sendReset(tester);
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('An error occurred'), findsOneWidget);
+      expect(find.text('Send link'), findsOneWidget);
+    });
+
+    testWidgets('shows "no connection" when offline', (tester) async {
+      when(() => mockAuth.sendPasswordResetEmail(any())).thenThrow(
+          FirebaseAuthException(code: 'network-request-failed'));
+
+      await sendReset(tester);
+
+      expect(find.text("No internet connection. Try again when you're online."),
+          findsOneWidget);
+    });
+
+    testWidgets('treats an unknown account as sent', (tester) async {
+      when(() => mockAuth.sendPasswordResetEmail(any()))
+          .thenThrow(FirebaseAuthException(code: 'user-not-found'));
+
+      await sendReset(tester);
+
+      expect(find.text('Password reset e-mail sent.'), findsOneWidget);
+    });
+  });
 }
