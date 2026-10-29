@@ -124,8 +124,13 @@ class _WeightTabContentState extends ConsumerState<WeightTabContent> {
             _WeightList(
               petId: widget.petId,
               entries: entries.reversed.toList(),
-              onDelete: (id) =>
-                  ref.read(weightRepositoryProvider).deleteWeight(id),
+              // Not awaited (queued offline) – catch errors so a failure
+              // isn't an uncaught exception, i.e. a fatal crash.
+              onDelete: (id) => ref
+                  .read(weightRepositoryProvider)
+                  .deleteWeight(id)
+                  .catchError((Object e, StackTrace st) =>
+                      reportError(e, st, 'delete weight failed')),
             ),
           ],
         ],

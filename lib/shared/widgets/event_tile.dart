@@ -207,10 +207,10 @@ class _DoneCheckboxState extends ConsumerState<_DoneCheckbox> {
         // don't keep the checkbox spinning until the connection returns.
         await saveWithTimeout(repo.markAsUndone(widget.event));
       } else {
-        // Awaited on purpose: completion runs in a transaction (no duplicate
-        // after-done occurrences), which needs the server – offline it fails
-        // instead of being queued, so tell the user. Virtual occurrences are
-        // a plain update (queued offline), hence the timeout.
+        // Awaited on purpose: an after-done series runs a transaction (no
+        // duplicate next occurrences), which needs the server – offline it
+        // fails instead of being queued, so tell the user. Everything else
+        // is a plain update (queued offline), hence the timeout.
         await saveWithTimeout(repo.markAsDone(widget.event));
       }
     } catch (e, st) {

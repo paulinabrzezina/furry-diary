@@ -39,6 +39,7 @@ class EventDetailScreen extends ConsumerStatefulWidget {
 
 class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
   bool _deleting = false;
+  bool _togglingDone = false;
 
   /// Occurrence picked for a template opened without `at` (reminders
   /// scheduled before the parameter existed). Kept once picked, so marking it
@@ -152,6 +153,32 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
       }
     } finally {
       if (mounted) setState(() => _deleting = false);
+    }
+  }
+
+  /// Marks the event done / not done and leaves the screen. Completing an
+  /// after-done series runs a transaction, which needs the server – offline
+  /// it fails (it used to be fire-and-forget, so the failure crashed the app
+  /// and the user never learned the event wasn't marked). Same handling as
+  /// the list checkbox.
+  Future<void> _toggleDone(PetEvent e) async {
+    final l10n = AppLocalizations.of(context);
+    final repo = ref.read(eventRepositoryProvider);
+    setState(() => _togglingDone = true);
+    try {
+      await saveWithTimeout(
+          e.isDone ? repo.markAsUndone(e) : repo.markAsDone(e));
+      if (mounted) context.pop();
+    } catch (err, st) {
+      reportError(err, st, 'toggle done failed');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(errorMessage(l10n, err)),
+          behavior: SnackBarBehavior.floating,
+        ));
+      }
+    } finally {
+      if (mounted) setState(() => _togglingDone = false);
     }
   }
 
@@ -311,7 +338,6 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
     final pet = e.petId != null
         ? ref.watch(eventPetProvider(e.petId!)).valueOrNull
         : null;
-    final repo = ref.read(eventRepositoryProvider);
 
     return Scaffold(
       appBar: GradientAppBar(
@@ -485,10 +511,7 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
             // Przycisk done/undone
             if (e.isDone)
               OutlinedButton.icon(
-                onPressed: () {
-                  repo.markAsUndone(e);
-                  context.pop();
-                },
+                onPressed: _togglingDone ? null : () => _toggleDone(e),
                 icon: const Icon(Icons.undo, size: 18),
                 label: Text(l10n.eventMarkUndone),
                 // Same secondary pill as the other outlined buttons (shape
@@ -504,10 +527,7 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
               )
             else
               GradientButton(
-                onPressed: () {
-                  repo.markAsDone(e);
-                  context.pop();
-                },
+                onPressed: _togglingDone ? null : () => _toggleDone(e),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [

@@ -142,10 +142,14 @@ class _PetDetailScreenState extends ConsumerState<PetDetailScreen> {
         return;
       }
       context.go(AppRoutes.petsList);
+      // Not awaited – the screen is gone. Catch errors, otherwise a failure
+      // is an uncaught exception, i.e. a fatal crash in Crashlytics.
       if (choice == _DeleteChoice.leaveOnly) {
-        repo.leavePet(pet.id);
+        repo.leavePet(pet.id).catchError(
+            (Object e, StackTrace st) => reportError(e, st, 'leave pet failed'));
       } else {
-        repo.deletePet(pet.id);
+        repo.deletePet(pet.id).catchError(
+            (Object e, StackTrace st) => reportError(e, st, 'delete pet failed'));
       }
       return;
     }
@@ -171,7 +175,8 @@ class _PetDetailScreenState extends ConsumerState<PetDetailScreen> {
     );
     if (confirm == true && context.mounted) {
       context.go(AppRoutes.petsList);
-      repo.deletePet(pet.id);
+      repo.deletePet(pet.id).catchError(
+          (Object e, StackTrace st) => reportError(e, st, 'delete pet failed'));
     }
   }
 

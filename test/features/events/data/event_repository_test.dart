@@ -276,6 +276,14 @@ void main() {
       expect(doneAt.isAfter(before) || doneAt.isAtSameMomentAs(before), isTrue);
     });
 
+    test('regular event deleted meanwhile: does nothing, does not throw',
+        () async {
+      final event = baseEvent();
+      await repo.markAsDone(event);
+      expect((await firestore.collection('events').doc(event.id).get()).exists,
+          isFalse);
+    });
+
     test('virtual event: adds date key to recurrenceCompletions on template',
         () async {
       final tmpl = baseEvent(

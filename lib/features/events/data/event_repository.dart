@@ -678,10 +678,6 @@ class EventRepository implements IEventRepository {
       return;
     }
 
-    // The transaction ensures idempotency: tapping "done" multiple times (e.g.
-    // nervously) won't create several copies of the next afterDone occurrence.
-    // The in-memory `event` object is stale on every tap (isDone=false),
-    // so a plain `if (event.isDone)` guard wouldn't help – we read the state from the database.
     final rec = event.recurrence;
     // afterDone series: the next occurrence is planned from now. The series
     // has an end date – don't create occurrences past it.
@@ -691,6 +687,23 @@ class EventRepository implements IEventRepository {
     final wantsNext = nextDateTime != null && !rec!.isAfterEnd(nextDateTime);
 
     final docRef = _collection.doc(event.id);
+    if (!wantsNext) {
+      // Nothing to create – a plain update is idempotent and, unlike a
+      // transaction (which needs the server), is queued offline.
+      try {
+        await docRef.update({'isDone': true, 'doneAt': Timestamp.fromDate(at)});
+      } on FirebaseException catch (e) {
+        // Deleted meanwhile (e.g. by a co-owner) – nothing to mark.
+        if (e.code != 'not-found') rethrow;
+      }
+      return;
+    }
+
+    // The transaction ensures idempotency: tapping "done" multiple times (e.g.
+    // nervously) won't create several copies of the next afterDone occurrence.
+    // The in-memory `event` object is stale on every tap (isDone=false),
+    // so a plain `if (event.isDone)` guard wouldn't help – we read the state from the database.
+    // Offline it fails (transactions need the server); the UI says so.
     // The next occurrence is linked through `nextOccurrenceId`, so that
     // un-ticking can remove it and ticking again doesn't add a second one.
     final nextId = await _firestore.runTransaction<String?>((tx) async {
@@ -698,9 +711,9 @@ class EventRepository implements IEventRepository {
       if (!snap.exists) return null;
       final data = snap.data()!;
       if ((data['isDone'] as bool?) ?? false) return null;
-      var nextId = wantsNext ? _uuid.v4() : null;
+      String? nextId = _uuid.v4();
       final previousNext = data[_nextOccurrenceField] as String?;
-      if (wantsNext && previousNext != null) {
+      if (previousNext != null) {
         // Still there (un-ticking couldn't remove it, e.g. it was done) –
         // keep it instead of creating a duplicate.
         if ((await tx.get(_collection.doc(previousNext))).exists) nextId = null;
@@ -719,7 +732,7 @@ class EventRepository implements IEventRepository {
       petId: event.petId,
       title: event.title,
       type: event.type,
-      dateTime: nextDateTime!,
+      dateTime: nextDateTime,
       notes: event.notes,
       reminderMinutes: event.reminderMinutes,
       recurrence: rec,
