@@ -90,6 +90,8 @@ flutter:
     - assets/icons/
     - assets/images/
     - assets/images/species/
+    # Bundled so google_fonts never downloads at runtime (see main.dart).
+    - assets/google_fonts/
 
   # fonts:
   #   - family: Nunito

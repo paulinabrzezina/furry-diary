@@ -158,4 +158,4 @@ Two languages: Polish (`app_pl.arb`, default) and English (`app_en.arb`). Edit t
 
 ### Theme
 
-Material 3, seed color `#7925B8`. Scaffolds are transparent; gradients are painted full-screen behind them (`lib/core/theme/app_theme.dart`). Light/dark mode is system-driven.
+Material 3, seed color `#7925B8`. Scaffolds are transparent; gradients are painted full-screen behind them (`lib/core/theme/app_theme.dart`). Light/dark mode is system-driven. Fonts (Plus Jakarta Sans, Pacifico) are bundled in `assets/google_fonts/` with `GoogleFonts.config.allowRuntimeFetching = false` (`main.dart`) – a runtime download fails offline with a fatal. A new Google font must be added there as `<Family>-<Variant>.ttf` (plus its OFL licence in `_setUpFonts`).

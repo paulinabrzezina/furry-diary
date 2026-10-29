@@ -9,6 +9,8 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -56,8 +58,24 @@ Future<void> _setUpCrashlytics() async {
   });
 }
 
+/// Fonts are bundled in `assets/google_fonts/`. Runtime fetching is off – with
+/// no connection on first launch the download threw an uncaught exception
+/// (a fatal in Crashlytics) and the text fell back to the system font.
+void _setUpFonts() {
+  GoogleFonts.config.allowRuntimeFetching = false;
+  LicenseRegistry.addLicense(() async* {
+    for (final family in ['Pacifico', 'PlusJakartaSans']) {
+      final license = await rootBundle.loadString(
+        'assets/google_fonts/OFL-$family.txt',
+      );
+      yield LicenseEntryWithLineBreaks(['google_fonts'], license);
+    }
+  });
+}
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  _setUpFonts();
 
   if (_useEmulators) {
     // Local Firebase emulators under a `demo-` project id – nothing can reach
