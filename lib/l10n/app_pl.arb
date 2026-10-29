@@ -165,6 +165,7 @@
   "calendarSyncPermissionDenied": "Bez dostępu do kalendarza nie można dodawać wydarzeń. Możesz go włączyć w ustawieniach aplikacji.",
   "calendarSyncChange": "Zmień kalendarz",
   "calendarSyncDisable": "Wyłącz synchronizację",
+  "calendarSyncDisableAction": "Wyłącz",
   "calendarSyncDisableBody": "Nadchodzące wydarzenia dodane przez FurryDiary zostaną usunięte z kalendarza. Wydarzenia dodane przez współopiekunów zostaną.",
   "calendarSyncOfferTitle": "Dodawać wydarzenia do Kalendarza Google?",
   "calendarSyncOfferBody": "Wizyty, leki i inne wydarzenia Twoich zwierząt pojawią się w Twoim kalendarzu i będą się same aktualizować. Możesz to zmienić w dowolnej chwili w Ustawieniach.",

@@ -153,7 +153,7 @@ class _CalendarSyncRowState extends ConsumerState<CalendarSyncRow> {
         actions: [
           DialogActions(
             cancelLabel: l10n.commonCancel,
-            actionLabel: l10n.calendarSyncDisable,
+            actionLabel: l10n.calendarSyncDisableAction,
             onCancel: () => Navigator.pop(ctx, false),
             onAction: () => Navigator.pop(ctx, true),
           ),
