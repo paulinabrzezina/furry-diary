@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -309,7 +310,8 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
     } else if (pendingPhoto != null) {
       photo = FileImage(File(pendingPhoto));
     } else if (_existingPhotoUrl != null) {
-      photo = NetworkImage(_existingPhotoUrl!);
+      // Cached – the same file the lists show, also offline.
+      photo = CachedNetworkImageProvider(_existingPhotoUrl!);
     }
 
     if (_isEditing) {
@@ -704,7 +706,13 @@ class _PhotoPicker extends StatelessWidget {
             ),
             image: image == null
                 ? null
-                : DecorationImage(image: image!, fit: BoxFit.cover),
+                : DecorationImage(
+                    image: image!,
+                    fit: BoxFit.cover,
+                    // Offline and not cached: leave the circle empty instead
+                    // of reporting an uncaught image error.
+                    onError: (e, _) => debugPrint('pet photo failed: $e'),
+                  ),
           ),
           child: image == null
               ? Icon(Icons.add_a_photo_outlined, size: 34, color: species.color)

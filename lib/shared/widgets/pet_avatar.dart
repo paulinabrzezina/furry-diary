@@ -13,11 +13,21 @@ class PetAvatar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final photo = petPhotoImage(ref, pet);
-    if (photo != null) {
-      return CircleAvatar(radius: radius, backgroundImage: photo);
-    }
+    final fallback = _speciesAvatar();
+    if (petPhotoImage(ref, pet) == null) return fallback;
+    // PetPhoto falls back to the species avatar while loading and when the
+    // photo fails (offline, not cached) – a bare CircleAvatar reported that
+    // failure as an uncaught error.
+    return ClipOval(
+      child: SizedBox(
+        width: radius * 2,
+        height: radius * 2,
+        child: PetPhoto(pet: pet, placeholder: fallback),
+      ),
+    );
+  }
 
+  Widget _speciesAvatar() {
     final svgAsset = pet.species.svgAsset;
     final iconSize = radius * 0.9;
 

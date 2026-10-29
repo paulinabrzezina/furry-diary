@@ -2,7 +2,6 @@ import 'dart:math' as math;
 import 'dart:ui';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -67,10 +66,14 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     for (final pet in pets) {
       final url = pet.photoUrl as String?;
       if (url != null && url.isNotEmpty) {
-        // Download to disk via flutter_cache_manager – persists across sessions.
-        DefaultCacheManager().downloadFile(url);
-        // Decode into memory – ready immediately once loaded.
-        precacheImage(CachedNetworkImageProvider(url), context);
+        // Downloads to the disk cache (persists across sessions) and decodes
+        // into memory – ready immediately once loaded. Offline the download
+        // fails; without onError that was reported as a fatal crash.
+        precacheImage(
+          CachedNetworkImageProvider(url),
+          context,
+          onError: (e, _) => debugPrint('pet photo precache failed: $e'),
+        );
       }
     }
   }
