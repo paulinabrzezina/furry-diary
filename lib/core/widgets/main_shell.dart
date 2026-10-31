@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../services/error_reporter.dart';
 import '../utils/network_error.dart';
+import '../utils/save_with_timeout.dart';
 import '../providers/auth_provider.dart';
 import '../../features/calendar_sync/data/calendar_sync.dart';
 import '../../features/calendar_sync/presentation/calendar_sync_row.dart';
@@ -173,7 +174,9 @@ class _MainShellState extends ConsumerState<MainShell> {
       if (accepted == true) {
         await repo.acceptInvite(pet.id);
       } else if (accepted == false) {
-        await repo.declineInvite(pet.id);
+        // Bounded: offline the ack never comes and further invites (and
+        // the calendar offer) would wait for it.
+        await saveWithTimeout(repo.declineInvite(pet.id));
       }
     } catch (e, st) {
       // Used to be swallowed silently – the user thought they had joined.

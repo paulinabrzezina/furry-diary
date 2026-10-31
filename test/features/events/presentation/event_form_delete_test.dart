@@ -148,9 +148,10 @@ void main() {
 
     expect(results, [true]);
     final data = (await tester.runAsync(stored))!;
-    final end = (data['recurrence']['endDate'] as dynamic).toDate() as DateTime;
-    expect(end.isBefore(occurrence), isTrue);
-    expect(end.isAfter(DateTime(2025, 4, 11, 9)), isTrue);
+    final rec = RecurrenceConfig.fromMap(
+        Map<String, dynamic>.from(data['recurrence'] as Map));
+    expect(rec.isAfterEnd(occurrence), isTrue);
+    expect(rec.isAfterEnd(DateTime(2025, 4, 11, 9)), isFalse);
   });
 
   testWidgets('"entire series" deletes it', (tester) async {

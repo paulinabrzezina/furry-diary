@@ -12,8 +12,8 @@ import {
   initializeTestEnvironment,
 } from "@firebase/rules-unit-testing";
 import {
-  collection, deleteDoc, doc, getDoc, getDocs, limit, query, setDoc, updateDoc,
-  where,
+  collection, deleteDoc, doc, getDoc, getDocs, limit, query, setDoc, Timestamp,
+  updateDoc, where,
 } from "firebase/firestore";
 
 const rulesPath =
@@ -58,6 +58,7 @@ describe("pet sharing rules", () => {
         await seed("pets/p1", {ownerIds: ["alice", "bob"], name: "Rex"});
         await seed("events/e1", {
           userId: "alice", petId: "p1", title: "Vaccine", isTemplate: false,
+          dateTime: Timestamp.now(),
           viewerIds: ["alice", "bob", "carol"], // carol left the pet earlier
         });
         await assertSucceeds(
@@ -69,6 +70,7 @@ describe("pet sharing rules", () => {
         await seed("pets/p1", {ownerIds: ["alice", "bob"], name: "Rex"});
         await seed("events/e1", {
           userId: "alice", petId: "p1", title: "Vaccine", isTemplate: false,
+          dateTime: Timestamp.now(),
           viewerIds: ["alice", "bob", "carol"],
         });
         await assertFails(updateDoc(doc(db("bob"), "events/e1"),
@@ -79,6 +81,7 @@ describe("pet sharing rules", () => {
     await seed("pets/p1", {ownerIds: ["alice"], name: "Rex"});
     await seed("events/e1", {
       userId: "alice", petId: "p1", title: "Vaccine", isTemplate: false,
+          dateTime: Timestamp.now(),
       viewerIds: ["alice", "carol"], // carol left – no rights any more
     });
     await assertFails(

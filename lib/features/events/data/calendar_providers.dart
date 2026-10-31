@@ -39,7 +39,8 @@ final _virtualEventsForMonthProvider = Provider.autoDispose<List<PetEvent>>((ref
 final _virtualEventsForDayProvider =
     Provider.autoDispose.family<List<PetEvent>, DateTime>((ref, day) {
   final start = DateTime(day.year, day.month, day.day);
-  final end = start.add(const Duration(days: 1));
+  // Next midnight, not +24 h: DST days are 23 or 25 hours long.
+  final end = DateTime(day.year, day.month, day.day + 1);
   return generateVirtualEvents(
     templates: ref.watch(eventTemplatesProvider),
     from: start,
@@ -69,7 +70,8 @@ final eventsForDayProvider =
   final virtual = ref.watch(_virtualEventsForDayProvider(day));
   final month = DateTime(day.year, day.month);
   final start = DateTime(day.year, day.month, day.day);
-  final end = start.add(const Duration(days: 1));
+  // Next midnight, not +24 h: DST days are 23 or 25 hours long.
+  final end = DateTime(day.year, day.month, day.day + 1);
 
   // Reuses the month listener (same family key when browsing days).
   return ref.watch(_regularEventsForMonthProvider(month)).whenData((monthRegular) {

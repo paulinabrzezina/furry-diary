@@ -2,8 +2,11 @@ import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuthException;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/router/app_router.dart';
+import '../../../core/services/error_reporter.dart';
+import '../../../core/utils/network_error.dart';
 import '../../../l10n/app_localizations.dart';
 import '../data/auth_repository.dart';
 import '../../../shared/widgets/gradient_button.dart';
@@ -31,9 +34,20 @@ class _VerifyEmailScreenState extends ConsumerState<VerifyEmailScreen> {
     _sendInitialEmail();
   }
 
+  static const _kPrefSentAt = 'verify_email_sent_at_ms';
+
+  /// Sends the e-mail when the screen opens – but not on every cold start of
+  /// an unverified user: that hit Firebase's `too-many-requests`, and then
+  /// "Send again" failed too. "Send again" itself is never throttled here.
   Future<void> _sendInitialEmail() async {
     try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = '${_kPrefSentAt}_${_email.toLowerCase()}';
+      final last = prefs.getInt(key) ?? 0;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      if (now - last < const Duration(hours: 1).inMilliseconds) return;
       await ref.read(authRepositoryProvider).sendEmailVerification();
+      await prefs.setInt(key, now);
     } catch (_) {
       // Error ignored – the user can use the "Send again" button
     }
@@ -56,6 +70,15 @@ class _VerifyEmailScreenState extends ConsumerState<VerifyEmailScreen> {
           _messageIsError = true;
         });
       }
+    } catch (e, st) {
+      // Offline, or the account was disabled/deleted – used to escape
+      // unhandled (a fatal in Crashlytics) with no message for the user.
+      reportError(e, st, 'E-mail verification check failed');
+      if (!mounted) return;
+      setState(() {
+        _message = errorMessage(AppLocalizations.of(context), e);
+        _messageIsError = true;
+      });
     } finally {
       if (mounted) setState(() => _checkLoading = false);
     }
@@ -73,10 +96,13 @@ class _VerifyEmailScreenState extends ConsumerState<VerifyEmailScreen> {
         _message = AppLocalizations.of(context).verifyEmailResent;
         _messageIsError = false;
       });
-    } on FirebaseAuthException catch (_) {
+    } catch (e, st) {
+      if (e is! FirebaseAuthException || e.code != 'too-many-requests') {
+        reportError(e, st, 'Resending the verification e-mail failed');
+      }
       if (!mounted) return;
       setState(() {
-        _message = AppLocalizations.of(context).commonError;
+        _message = errorMessage(AppLocalizations.of(context), e);
         _messageIsError = true;
       });
     } finally {

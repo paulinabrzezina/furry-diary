@@ -22,6 +22,9 @@ const {
   isRecentLogin,
   storagePathFromUrl,
   invitesSentBy,
+  downloadUrlBase,
+  downloadUrlPrefix,
+  isCanonicalDownloadUrl,
 } = require("../logic");
 
 test("newlyInvited zwraca UID-y dodane do invitedIds", () => {
@@ -331,4 +334,34 @@ test("keepsAssignee: only an owner of a still-shared pet", () => {
   // to everyone (a later co-owner would otherwise never be reminded)
   assert.strictEqual(keepsAssignee("ala", ["ala"]), false);
   assert.strictEqual(keepsAssignee("ala", []), false);
+});
+
+test("downloadUrlBase: production and emulator origins", () => {
+  assert.strictEqual(downloadUrlBase(undefined, "b.appspot.com"),
+      "https://firebasestorage.googleapis.com/v0/b/b.appspot.com/o/");
+  assert.strictEqual(downloadUrlBase("127.0.0.1:9199", "b"),
+      "http://127.0.0.1:9199/v0/b/b/o/");
+});
+
+test("downloadUrlPrefix: matches the app's URLs whatever the token", () => {
+  const base = downloadUrlBase(undefined, "b.appspot.com");
+  const url = base + "pet_photos%2Fu1%2Fa.jpg?alt=media&token=t";
+  assert.ok(url.startsWith(downloadUrlPrefix(base, "pet_photos/u1/a.jpg")));
+  assert.ok(url.startsWith(downloadUrlPrefix(base, "pet_photos/u1/")));
+  assert.ok(!url.startsWith(downloadUrlPrefix(base, "pet_photos/u2/")));
+});
+
+test("isCanonicalDownloadUrl: only the app's own URL of that path", () => {
+  const base = downloadUrlBase(undefined, "b.appspot.com");
+  const path = "pet_photos/u1/a.jpg";
+  assert.ok(isCanonicalDownloadUrl(
+      base + "pet_photos%2Fu1%2Fa.jpg?alt=media&token=x", base, path));
+  // other host, other encoding, a longer name, no URL at all
+  assert.ok(!isCanonicalDownloadUrl(
+      "https://evil/v0/b/b.appspot.com/o/pet_photos%2Fu1%2Fa.jpg?t", base, path));
+  assert.ok(!isCanonicalDownloadUrl(
+      base + "pet_photos/u1/a.jpg?alt=media", base, path));
+  assert.ok(!isCanonicalDownloadUrl(
+      base + "pet_photos%2Fu1%2Fa.jpg2?alt=media", base, path));
+  assert.ok(!isCanonicalDownloadUrl(undefined, base, path));
 });

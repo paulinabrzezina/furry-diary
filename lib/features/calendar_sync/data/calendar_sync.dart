@@ -92,13 +92,18 @@ class CalendarMarker implements Comparable<CalendarMarker> {
   final String owner;
   final String tag;
 
-  static final _pattern =
-      RegExp(r'FurryDiary #fd (\S+) ([0-9a-f]{8}) ([0-9a-f]{8})\s*$');
+  // A line of its own, not necessarily the last one: a note the user types
+  // below it in Google Calendar must not turn our copy into a stranger's
+  // event (and make the next sync add a duplicate).
+  static final _pattern = RegExp(
+      r'^FurryDiary #fd (\S+) ([0-9a-f]{8}) ([0-9a-f]{8})[ \t\r]*$',
+      multiLine: true);
 
   String get line => 'FurryDiary #fd $key $owner $tag';
 
   static CalendarMarker? parse(String description) {
-    final m = _pattern.firstMatch(description);
+    // The last one: notes may quote a marker, ours is appended after them.
+    final m = _pattern.allMatches(description).lastOrNull;
     if (m == null) return null;
     return CalendarMarker(key: m.group(1)!, owner: m.group(2)!, tag: m.group(3)!);
   }
@@ -221,6 +226,9 @@ Future<void> reconcileCalendar({
 
   final copies = <String, List<(DeviceCalendarEvent, CalendarMarker)>>{};
   for (final e in existing) {
+    // The query returns events overlapping the window – one late yesterday
+    // ending after midnight is history, not ours to delete.
+    if (e.start.isBefore(from)) continue;
     final marker = CalendarMarker.parse(e.description);
     if (marker != null) (copies[marker.key] ??= []).add((e, marker));
   }
@@ -290,6 +298,9 @@ Future<void> reconcileCalendar({
 
   for (final entry in entries) {
     if (kept.contains(entry.key)) continue;
+    // Computed before midnight, reconciled after it: its copy (if any) is
+    // outside the window just read, so it would be added again.
+    if (entry.start.isBefore(from)) continue;
     final marker = CalendarMarker(key: entry.key, owner: owner, tag: newTag());
     await attempt(
       'create',
@@ -354,9 +365,6 @@ class CalendarSyncSettingsNotifier
   /// this user's events from the previous one.
   Future<void> enable(DeviceCalendar calendar, String uid) async {
     final previous = await future;
-    if (previous != null && previous.calendarId != calendar.id) {
-      await _removeEvents(previous);
-    }
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_idKey, calendar.id);
     await prefs.setString(_nameKey, calendar.name);
@@ -366,6 +374,12 @@ class CalendarSyncSettingsNotifier
     await prefs.setBool(_offeredKey, true);
     state = AsyncData(CalendarSyncSettings(
         calendarId: calendar.id, calendarName: calendar.name, uid: uid));
+    // After the switch, like disable(): while the old settings were still
+    // current, any data change during the (slow) cleanup queued a sync of the
+    // old calendar that ran after it and put every event back.
+    if (previous != null && previous.calendarId != calendar.id) {
+      await _removeEvents(previous);
+    }
   }
 
   /// Stops syncing and removes the upcoming events this user's devices added

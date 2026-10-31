@@ -61,23 +61,46 @@ class RecurrenceConfig extends Equatable {
   /// `recurrenceExceptions`. Day-based series use the date; hourly series need
   /// the time too – with a date-only key, ticking off the 08:00 dose of an
   /// "every 8 h" series also ticked off 16:00 and 00:00.
+  ///
+  /// The hour repeated when the clocks go back (DST end) occurs twice with
+  /// the same wall-clock time; its second instance gets a `b` suffix, or
+  /// ticking off one of the two doses ticked off both.
   String occurrenceKey(DateTime dt) => unit == RecurrenceUnit.hours
       ? '${isoDateKey(dt)}T${dt.hour.toString().padLeft(2, '0')}:'
           '${dt.minute.toString().padLeft(2, '0')}'
+          '${_isRepeatedWallTime(dt) ? 'b' : ''}'
       : isoDateKey(dt);
+
+  /// Whether the same wall-clock time already occurred an hour earlier, i.e.
+  /// [dt] is the second instance of the hour repeated at the DST end.
+  static bool _isRepeatedWallTime(DateTime dt) {
+    if (dt.isUtc) return false;
+    final before = dt.subtract(const Duration(hours: 1));
+    return before.day == dt.day &&
+        before.hour == dt.hour &&
+        before.minute == dt.minute;
+  }
 
   /// The occurrence moment an [occurrenceKey] stands for: the exact time for
   /// an hourly key, the template's time of day for a date-only key. Null for
   /// a malformed key.
   static DateTime? dateTimeFromKey(String key, DateTime templateDateTime) {
-    final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?$')
+    final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(b)?)?$')
         .firstMatch(key);
     if (m == null) return null;
     int g(int i) => int.parse(m.group(i)!);
-    return m.group(4) != null
-        ? DateTime(g(1), g(2), g(3), g(4), g(5))
-        : DateTime(g(1), g(2), g(3), templateDateTime.hour,
-            templateDateTime.minute);
+    if (m.group(4) == null) {
+      return DateTime(g(1), g(2), g(3), templateDateTime.hour,
+          templateDateTime.minute);
+    }
+    final local = DateTime(g(1), g(2), g(3), g(4), g(5));
+    // An ambiguous wall time resolves to either instance – pick the asked one.
+    final later = local.add(const Duration(hours: 1));
+    final laterIsRepeat = _isRepeatedWallTime(later);
+    if (m.group(6) != null) return laterIsRepeat ? later : local;
+    return _isRepeatedWallTime(local)
+        ? local.subtract(const Duration(hours: 1))
+        : local;
   }
 
   /// When the occurrence at [dt] was done, from a template's

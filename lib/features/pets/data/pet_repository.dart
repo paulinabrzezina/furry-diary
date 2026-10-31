@@ -9,6 +9,8 @@ import 'package:uuid/uuid.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/providers/auth_provider.dart';
+import '../../../core/utils/same_value.dart';
+import '../../../core/utils/save_with_timeout.dart';
 import '../domain/i_pet_repository.dart';
 import '../domain/pet_model.dart';
 import '../domain/pet_sex.dart';
@@ -189,7 +191,7 @@ class PetRepository implements IPetRepository {
   }
 
   @override
-  Future<void> updatePet(Pet pet) async {
+  Future<void> updatePet(Pet pet, {Pet? original}) async {
     await _assertOwner(pet.id);
     // Membership fields are NOT written from the (possibly stale) edit form –
     // otherwise saving the form would revert an invite accepted/declined in
@@ -199,6 +201,13 @@ class PetRepository implements IPetRepository {
       ..remove('ownerIds')
       ..remove('invitedIds')
       ..remove('inviters');
+    // Only what the form changed: writing every field reverted whatever a
+    // co-owner edited while the form was open.
+    if (original != null) {
+      final before = original.toFirestore();
+      data.removeWhere((key, value) => sameValue(before[key], value));
+      if (data.isEmpty) return;
+    }
     await _collection.doc(pet.id).update(data);
   }
 
@@ -206,8 +215,12 @@ class PetRepository implements IPetRepository {
   static const int _batchLimit = 450;
 
   /// Deletes the given documents in batches that fit within the batch limit.
-  Future<void> _deleteInChunks(
-      List<DocumentReference<Map<String, dynamic>>> refs) async {
+  /// The batches are committed without waiting for each server ack (offline
+  /// the acks never come and later writes would not even be queued); the
+  /// returned futures complete on the acks.
+  List<Future<void>> _deleteInChunks(
+      List<DocumentReference<Map<String, dynamic>>> refs) {
+    final writes = <Future<void>>[];
     for (var i = 0; i < refs.length; i += _batchLimit) {
       final end =
           (i + _batchLimit < refs.length) ? i + _batchLimit : refs.length;
@@ -215,8 +228,9 @@ class PetRepository implements IPetRepository {
       for (final ref in refs.sublist(i, end)) {
         batch.delete(ref);
       }
-      await batch.commit();
+      writes.add(batch.commit());
     }
+    return writes;
   }
 
   /// Deletes the pet for ALL owners together with the shared
@@ -236,41 +250,67 @@ class PetRepository implements IPetRepository {
     final weights =
         await _weightsCollection.where('petId', isEqualTo: petId).get();
 
-    await _deleteInChunks([
+    // Local write order is kept, so the server still deletes the pet last –
+    // also when the app is closed offline before the writes sync.
+    final writes = _deleteInChunks([
       ...events.docs.map((d) => d.reference),
       ...weights.docs.map((d) => d.reference),
-    ]);
-    await _collection.doc(petId).delete();
+    ])
+      ..add(_collection.doc(petId).delete());
+    await Future.wait(writes);
   }
 
-  /// Removes the current user from the owners list (doesn't delete the pet).
-  /// First removes them from the events' viewerIds (while they still have access).
+  /// Removes the current user from the owners list (doesn't delete the pet)
+  /// and from the pet's events' viewerIds, in the same batch as the ownerIds
+  /// change (the event writes are authorized while still an owner).
+  /// The last owner can't leave – the pet would have no owners.
   @override
   Future<void> leavePet(String petId) async {
-    await _assertOwner(petId);
-    // Best-effort, like in acceptInvite: one event with a stale viewerIds
-    // entry made the whole batch fail and the user could not leave. The
-    // onPetOwnersChanged function re-syncs viewerIds on the server anyway.
-    try {
-      await _updatePetEventViewers(petId, add: false);
-    } catch (e) {
-      debugPrint('leavePet: viewerIds update deferred to server: $e');
+    final owners = await _assertOwner(petId);
+    final remaining = [for (final o in owners) if (o != _userId) o];
+    // Checked before any write: the rules would reject only the ownerIds
+    // change, after the events had already lost their viewer.
+    if (remaining.isEmpty) {
+      throw StateError('The last owner cannot leave pet $petId');
     }
-    await _collection.doc(petId).update({
-      'ownerIds': FieldValue.arrayRemove([_userId]),
-    });
-  }
-
-  /// Adds or removes the current user from the `viewerIds` of all events
-  /// of a given pet – keeps the field consistent with the set of owners, so that
-  /// a query by viewerIds returns the correct set of events.
-  Future<void> _updatePetEventViewers(String petId, {required bool add}) async {
     final events =
         await _eventsCollection.where('petId', isEqualTo: petId).get();
-    if (events.docs.isEmpty) return;
-    final op = add
-        ? FieldValue.arrayUnion([_userId])
-        : FieldValue.arrayRemove([_userId]);
+    // viewerIds = the remaining owners rather than arrayRemove: a stale entry
+    // of someone who left earlier would fail the rules' viewerIds ⊆ owners
+    // check and block leaving. One atomic batch (the pet goes into the last
+    // one when there are many events): if the rules reject leaving – the
+    // cached owners were stale – the events keep their viewers.
+    // onPetOwnersChanged re-syncs viewerIds from ownerIds on the server.
+    final docs = events.docs;
+    final writes = <Future<void>>[];
+    var i = 0;
+    do {
+      final end = i + _batchLimit - 1 < docs.length
+          ? i + _batchLimit - 1
+          : docs.length;
+      final batch = _firestore.batch();
+      for (final doc in docs.sublist(i, end)) {
+        batch.update(doc.reference, {'viewerIds': remaining});
+      }
+      i = end;
+      if (i >= docs.length) {
+        batch.update(_collection.doc(petId), {
+          'ownerIds': FieldValue.arrayRemove([_userId]),
+        });
+      }
+      // Not awaited one by one – offline the acks never come.
+      writes.add(batch.commit());
+    } while (i < docs.length);
+    await Future.wait(writes);
+  }
+
+  /// Adds the current user to the `viewerIds` of all events of a given pet –
+  /// keeps the field consistent with the set of owners, so that a query by
+  /// viewerIds returns the correct set of events.
+  Future<void> _addPetEventViewer(String petId) async {
+    final events =
+        await _eventsCollection.where('petId', isEqualTo: petId).get();
+    final op = FieldValue.arrayUnion([_userId]);
     // Batches of ≤500 (the batch limit) – a pet may have many events.
     final docs = events.docs;
     for (var i = 0; i < docs.length; i += _batchLimit) {
@@ -279,7 +319,10 @@ class PetRepository implements IPetRepository {
       for (final doc in docs.sublist(i, end)) {
         batch.update(doc.reference, {'viewerIds': op});
       }
-      await batch.commit();
+      // Not awaited – offline the ack never comes; applied locally at once.
+      batch.commit().catchError((Object e) {
+        debugPrint('acceptInvite: viewerIds update deferred to server: $e');
+      });
     }
   }
 
@@ -301,19 +344,24 @@ class PetRepository implements IPetRepository {
   /// are visible to the user.
   @override
   Future<void> acceptInvite(String petId) async {
-    await _collection.doc(petId).update({
+    final accepted = _collection.doc(petId).update({
       'ownerIds': FieldValue.arrayUnion([_userId]),
       'invitedIds': FieldValue.arrayRemove([_userId]),
       // drop who-invited-me with the invitation (rules allow only this key)
       'inviters.$_userId': FieldValue.delete(),
     });
+    // Wait for the ack (the server lets us read the events only once we're
+    // an owner), but not forever: offline it never comes, and the caller's
+    // invite dialog would stay blocked. A rejection within the timeout is
+    // rethrown; the write itself stays queued either way.
+    await saveWithTimeout(accepted);
     // After joining the owners – add yourself to the pet's events' viewerIds,
     // so they show up in the query by viewerIds (weights are visible immediately,
     // because the pet document authorizes them). Best-effort: the invite is
     // already accepted at this point, and the `onPetOwnersChanged` Cloud
     // Function re-syncs viewerIds from ownerIds on the server anyway.
     try {
-      await _updatePetEventViewers(petId, add: true);
+      await _addPetEventViewer(petId);
     } catch (e) {
       debugPrint('acceptInvite: viewerIds update deferred to server: $e');
     }

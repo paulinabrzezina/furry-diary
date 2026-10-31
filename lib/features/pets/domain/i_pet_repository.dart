@@ -30,7 +30,10 @@ abstract class IPetRepository {
     Map<String, dynamic> extraFields,
   });
 
-  Future<void> updatePet(Pet pet);
+  /// With [original] (the pet as the form showed it) only the fields changed
+  /// in the form are written – a co-owner's concurrent edit of the others
+  /// survives.
+  Future<void> updatePet(Pet pet, {Pet? original});
   Future<void> deletePet(String petId);
   Future<void> leavePet(String petId);
   Future<void> sharePet(String petId, String email);

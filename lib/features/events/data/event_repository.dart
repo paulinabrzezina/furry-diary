@@ -5,8 +5,10 @@ import 'package:uuid/uuid.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/providers/auth_provider.dart';
+import '../../../core/providers/clock_provider.dart';
 import '../../../core/services/error_reporter.dart';
 import '../../../core/services/notification_service.dart';
+import '../../../core/utils/same_value.dart';
 import '../domain/assignment.dart';
 import '../domain/event_model.dart';
 import '../domain/event_type.dart';
@@ -54,7 +56,7 @@ final _regularEventsProvider = Provider<List<PetEvent>>((ref) =>
 
 /// Virtual upcoming events – 14-day window (home screen).
 final _virtualUpcomingEventsProvider = Provider<List<PetEvent>>((ref) {
-  final now = DateTime.now();
+  final now = ref.watch(clockProvider);
   final horizon = now.add(const Duration(days: 14));
   return generateVirtualEvents(
     templates: ref.watch(eventTemplatesProvider),
@@ -68,7 +70,7 @@ final _virtualUpcomingEventsProvider = Provider<List<PetEvent>>((ref) {
 /// - from fixed series – the latest overdue occurrence per series (so the list
 ///   isn't flooded with every missed dose from 90 days).
 final overdueEventsProvider = Provider<List<PetEvent>>((ref) {
-  final now = DateTime.now();
+  final now = ref.watch(clockProvider);
   final from = now.subtract(const Duration(days: 90));
 
   final virtual = generateVirtualEvents(
@@ -97,7 +99,7 @@ final overdueEventsProvider = Provider<List<PetEvent>>((ref) {
 
 /// Global list of upcoming events (home screen) – regular + virtual.
 final upcomingEventsProvider = Provider<List<PetEvent>>((ref) {
-  final now = DateTime.now();
+  final now = ref.watch(clockProvider);
   final horizon = now.add(const Duration(days: 14));
 
   final regular = ref.watch(_regularEventsProvider).where((e) =>
@@ -407,7 +409,10 @@ class EventRepository implements IEventRepository {
         // No series any more – deleting the event leaves the history alone.
         _historyField: FieldValue.delete(),
       });
-    } else if (becomesSeries && stored != null && stored.isDone) {
+    } else if (becomesSeries &&
+        stored != null &&
+        stored.isDone &&
+        updated.dateTime == stored.dateTime) {
       // A done one-off / afterDone event turned into a fixed series: its
       // date is the first occurrence and must stay done, not overdue.
       final key = rec.occurrenceKey(stored.dateTime);
@@ -417,6 +422,34 @@ class EventRepository implements IEventRepository {
             Timestamp.fromDate(stored.doneAt ?? stored.dateTime),
         'isDone': false,
         'doneAt': null,
+      });
+    } else if (becomesSeries && stored != null && stored.isDone) {
+      // …but starting on another date: the done visit is no occurrence of
+      // the new series, so it would vanish from history – it stays as a done
+      // one-off event that belongs to the series (deleted with it).
+      final audience = await _audienceFor(stored.petId, stored.assigneeId,
+          ownersOf: ownersOf);
+      final done = PetEvent(
+        id: _uuid.v4(),
+        // The editor creates the document (rules: author = caller).
+        userId: _userId,
+        petId: stored.petId,
+        title: stored.title,
+        type: stored.type,
+        dateTime: stored.dateTime,
+        notes: stored.notes,
+        product: stored.product,
+        disease: stored.disease,
+        isDone: true,
+        doneAt: stored.doneAt ?? stored.dateTime,
+        viewerIds: audience.viewerIds,
+        assigneeId: audience.assigneeId,
+      );
+      history = [done];
+      seriesChanges.addAll({
+        'isDone': false,
+        'doneAt': null,
+        '$_historyField.${done.id}': Timestamp.fromDate(done.dateTime),
       });
     } else if (shouldBeTemplate && stored != null && stored.isTemplate) {
       // Only a time or rule picked in the form changes the series. A form
@@ -440,10 +473,6 @@ class EventRepository implements IEventRepository {
               Timestamp.fromDate(h.dateTime);
         }
       }
-    }
-
-    if (updated.notificationId != null) {
-      await notificationService.cancelNotification(updated.notificationId!);
     }
 
     // Refresh viewerIds from the pet's current owners (in case the set of
@@ -492,7 +521,7 @@ class EventRepository implements IEventRepository {
     final before = original?.toFirestore();
     final changes = <String, dynamic>{
       for (final key in _formFields)
-        if (before == null || !_sameValue(before[key], data[key]))
+        if (before == null || !sameValue(before[key], data[key]))
           key: data[key],
       'isTemplate': data['isTemplate'],
       'notificationId': data['notificationId'],
@@ -704,22 +733,6 @@ class EventRepository implements IEventRepository {
     'petId', 'title', 'type', 'dateTime', 'notes', 'reminderMinutes',
     'recurrence', 'product', 'disease', 'assigneeId',
   ];
-
-  /// Deep equality of Firestore values (maps and lists compared by content).
-  static bool _sameValue(Object? a, Object? b) {
-    if (a is Map && b is Map) {
-      return a.length == b.length &&
-          a.keys.every((k) => b.containsKey(k) && _sameValue(a[k], b[k]));
-    }
-    if (a is List && b is List) {
-      if (a.length != b.length) return false;
-      for (var i = 0; i < a.length; i++) {
-        if (!_sameValue(a[i], b[i])) return false;
-      }
-      return true;
-    }
-    return a == b;
-  }
 
   /// Marks an event as done.
   /// For virtual occurrences (from a template) – adds the date to recurrenceCompletions
@@ -939,14 +952,27 @@ class EventRepository implements IEventRepository {
   @override
   Future<void> deleteSeriesFromDate(
       String templateId, DateTime fromDate) async {
-    var newEnd = fromDate.subtract(const Duration(seconds: 1));
-    // A midnight value would mean "the whole day" – nudge it off midnight.
-    if (newEnd.hour == 0 && newEnd.minute == 0 && newEnd.second == 0) {
-      newEnd = newEnd.subtract(const Duration(seconds: 1));
+    final template = await _templateData(templateId);
+    final DateTime newEnd;
+    if (template?['recurrence']?['unit'] == RecurrenceUnit.hours.name ||
+        template == null) {
+      // Exact cut-off: an hourly series keeps the doses earlier that day.
+      var end = fromDate.subtract(const Duration(seconds: 1));
+      // A midnight value would mean "the whole day" – nudge it off midnight.
+      if (end.hour == 0 && end.minute == 0 && end.second == 0) {
+        end = end.subtract(const Duration(seconds: 1));
+      }
+      newEnd = end;
+    } else {
+      // At most one occurrence a day: "up to the whole previous day"
+      // (midnight, like the date picker), so the form and the description
+      // show the last remaining day – an exact cut-off showed the day of
+      // the first removed dose, and re-picking it brought that dose back.
+      newEnd = DateTime(fromDate.year, fromDate.month, fromDate.day - 1);
     }
     // Done doses split off from the series go from the same moment on, like
     // the ones still on it (hidden past the end date).
-    final history = await _seriesHistory(templateId);
+    final history = _historyOf(template);
     final later = [
       for (final MapEntry(key: id, value: at) in history.entries)
         if (!at.isBefore(fromDate)) id,
@@ -962,19 +988,27 @@ class EventRepository implements IEventRepository {
 
   /// The series' split-off done doses (id → time); empty if the template
   /// can't be read (e.g. offline and not cached) – the series still goes.
-  Future<Map<String, DateTime>> _seriesHistory(String templateId) async {
+  Future<Map<String, DateTime>> _seriesHistory(String templateId) async =>
+      _historyOf(await _templateData(templateId));
+
+  /// The template's data, or null if it can't be read (e.g. offline and not
+  /// cached).
+  Future<Map<String, dynamic>?> _templateData(String templateId) async {
     try {
-      final data = (await _collection.doc(templateId).get()).data();
-      final map = data?[_historyField];
-      if (map is! Map) return const {};
-      return {
-        for (final MapEntry(:key, :value) in map.entries)
-          if (value is Timestamp) key as String: value.toDate(),
-      };
+      return (await _collection.doc(templateId).get()).data();
     } catch (e, st) {
       reportError(e, st, 'reading series history failed');
-      return const {};
+      return null;
     }
+  }
+
+  static Map<String, DateTime> _historyOf(Map<String, dynamic>? data) {
+    final map = data?[_historyField];
+    if (map is! Map) return const {};
+    return {
+      for (final MapEntry(:key, :value) in map.entries)
+        if (value is Timestamp) key as String: value.toDate(),
+    };
   }
 
   /// Deletes one split-off dose. It may be gone already (deleted on its own),

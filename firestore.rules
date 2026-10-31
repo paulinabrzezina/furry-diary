@@ -47,8 +47,10 @@ service cloud.firestore {
 
     // Podkolekcje użytkownika (events, weights, notifications) — właściciel lub admin
     match /users/{userId}/{collection}/{docId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId
+      allow read: if request.auth != null && request.auth.uid == userId
         && collection != 'authLog';
+      allow write: if request.auth != null && request.auth.uid == userId
+        && collection != 'authLog' && notDeleted(userId);
       allow read: if isAdmin();
       allow write: if isAdmin() && collection != 'authLog';
     }
@@ -62,7 +64,9 @@ service cloud.firestore {
     }
 
     // Written by the deleteAccount function. A deleted account's still-valid
-    // ID token (up to 1 h) must not recreate its profile or auth log.
+    // ID token (up to 1 h) must not recreate its profile or auth log, nor
+    // create pets, events, weights or profile subcollections nobody would
+    // ever clean up.
     function notDeleted(uid) {
       return !exists(/databases/$(database)/documents/deletedUsers/$(uid));
     }
@@ -88,6 +92,8 @@ service cloud.firestore {
       // zawierać wyłącznie właścicieli; dla prywatnego viewerIds = [autor].
       allow create: if request.auth != null
         && request.resource.data.userId == request.auth.uid
+        && notDeleted(request.auth.uid)
+        && validEventFields(request.resource.data)
         && (
           (request.resource.data.petId == null &&
             request.resource.data.viewerIds == [request.auth.uid]) ||
@@ -98,6 +104,16 @@ service cloud.firestore {
         && validAssignee(request.resource.data)
         && request.resource.data.get('assignedBy', request.auth.uid) ==
              request.auth.uid;
+
+      // Fields Event.fromFirestore casts without null checks – one malformed
+      // event would break the event streams of every co-owner.
+      function validEventFields(data) {
+        return data.title is string
+          && data.dateTime is timestamp
+          && data.get('isTemplate', false) is bool
+          && data.get('isDone', false) is bool
+          && (data.get('type', null) == null || data.type is string);
+      }
 
       // The person responsible for the event (only they get its reminder and
       // the assignment push): none, or one of the pet's owners. A personal
@@ -113,6 +129,7 @@ service cloud.firestore {
       // ale tylko między zwierzakami, których jest się właścicielem).
       allow update: if request.auth != null
         && request.resource.data.userId == resource.data.userId
+        && validEventFields(request.resource.data)
         && (
           (resource.data.petId == null && request.auth.uid == resource.data.userId) ||
           (resource.data.petId != null && ownsPet(resource.data.petId))
@@ -144,11 +161,17 @@ service cloud.firestore {
             || request.resource.data.get('assignedBy', null) ==
                  request.auth.uid);
 
-      // Usuwanie: viewerIds (pozwala usunąć też osierocone wydarzenie po
-      // usuniętym zwierzaku) LUB właściciel zwierzaka.
+      // Delete: the author of a personal event, or an owner of the pet.
+      // viewerIds counts only for an orphan whose pet is gone – while the pet
+      // exists, a stale entry (someone who left, before onPetOwnersChanged
+      // resyncs it) must not let them delete its events.
       allow delete: if request.auth != null && (
-        request.auth.uid in resource.data.get('viewerIds', []) ||
-        (resource.data.petId != null && ownsPet(resource.data.petId))
+        (resource.data.petId == null &&
+          request.auth.uid == resource.data.userId) ||
+        (resource.data.petId != null && ownsPet(resource.data.petId)) ||
+        (resource.data.petId != null &&
+          !exists(/databases/$(database)/documents/pets/$(resource.data.petId)) &&
+          request.auth.uid in resource.data.get('viewerIds', []))
       );
     }
 
@@ -163,13 +186,22 @@ service cloud.firestore {
       // Tworzenie: autor = zalogowany użytkownik, właściciel zwierzaka
       allow create: if request.auth != null
         && request.resource.data.userId == request.auth.uid
-        && ownsPet(request.resource.data.petId);
+        && ownsPet(request.resource.data.petId)
+        && notDeleted(request.auth.uid)
+        && validWeightFields(request.resource.data);
 
       // Aktualizacja: właściciel; petId i userId niezmienne
       allow update: if request.auth != null
         && ownsPet(resource.data.petId)
         && request.resource.data.petId == resource.data.petId
-        && request.resource.data.userId == resource.data.userId;
+        && request.resource.data.userId == resource.data.userId
+        && validWeightFields(request.resource.data);
+
+      // Fields WeightEntry.fromFirestore casts; `> 0` also rejects NaN.
+      function validWeightFields(data) {
+        return data.weight is number && data.weight > 0
+          && data.date is timestamp;
+      }
 
       // Usuwanie: właściciel zwierzaka
       allow delete: if request.auth != null && ownsPet(resource.data.petId);
@@ -194,7 +226,8 @@ service cloud.firestore {
         && request.resource.data.get('invitedIds', []).size() == 0
         && request.resource.data.userId == request.auth.uid
         && !('inviters' in request.resource.data)
-        && validPetFields(request.resource.data);
+        && validPetFields(request.resource.data)
+        && notDeleted(request.auth.uid);
 
       // Owner update: nobody is added from the client (invites go through the
       // invitePetCoOwner function, Admin SDK). An owner may remove only

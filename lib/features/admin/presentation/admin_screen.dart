@@ -6,6 +6,8 @@ import 'package:go_router/go_router.dart';
 import '../../../core/providers/user_provider.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/router/app_router.dart';
+import '../../../core/services/error_reporter.dart';
+import '../../../core/utils/network_error.dart';
 import '../../../core/utils/save_with_timeout.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../auth/domain/user_model.dart';
@@ -139,8 +141,14 @@ class _UserTileState extends ConsumerState<_UserTile> {
     );
     if (confirmed != true || !mounted) return;
     setState(() => _deleting = true);
+    final messenger = ScaffoldMessenger.of(context);
+    final errorColor = Theme.of(context).colorScheme.error;
     try {
       await ref.read(adminRepositoryProvider).deleteUser(widget.user.id);
+    } catch (e, st) {
+      reportError(e, st, 'Admin user deletion failed');
+      messenger.showSnackBar(SnackBar(
+          content: Text(errorMessage(l10n, e)), backgroundColor: errorColor));
     } finally {
       if (mounted) setState(() => _deleting = false);
     }
@@ -279,11 +287,12 @@ class _PrivacyUrlDialogState extends State<_PrivacyUrlDialog> {
                   SnackBar(content: Text(l10n.adminPrivacyPolicyUrlSaved)),
                 );
               }
-            } catch (e) {
+            } catch (e, st) {
+              reportError(e, st, 'Saving privacy policy URL failed');
               if (mounted) {
                 setState(() => _loading = false);
                 messenger.showSnackBar(
-                  SnackBar(content: Text(e.toString()), backgroundColor: errorColor),
+                  SnackBar(content: Text(errorMessage(l10n, e)), backgroundColor: errorColor),
                 );
               }
             }
@@ -363,11 +372,12 @@ class _MinVersionDialogState extends State<_MinVersionDialog> {
                   SnackBar(content: Text(l10n.adminMinVersionCodeSaved)),
                 );
               }
-            } catch (e) {
+            } catch (e, st) {
+              reportError(e, st, 'Saving min version code failed');
               if (mounted) {
                 setState(() => _loading = false);
                 messenger.showSnackBar(
-                  SnackBar(content: Text(e.toString()), backgroundColor: errorColor),
+                  SnackBar(content: Text(errorMessage(l10n, e)), backgroundColor: errorColor),
                 );
               }
             }

@@ -195,7 +195,18 @@ class PetPhotoQueue extends Notifier<Map<String, String>> {
         .doc(item.petId);
     // Includes this device's not-yet-synced writes, so a pet added offline
     // exists here; a pet deleted in the meantime doesn't need the photo.
-    if (!(await doc.get()).exists) return _drop(item);
+    // The server answers a deleted pet (or one the user left) with
+    // permission-denied, not "missing" – the rules read the pet's ownerIds.
+    final DocumentSnapshot<Map<String, dynamic>> snap;
+    try {
+      snap = await doc.get();
+    } on FirebaseException catch (e) {
+      if (e.code == 'permission-denied' || e.code == 'not-found') {
+        return _drop(item);
+      }
+      rethrow;
+    }
+    if (!snap.exists) return _drop(item);
 
     final file = File(_pathOf(item));
     final storage = ref.read(storageServiceProvider);
@@ -212,6 +223,10 @@ class PetPhotoQueue extends Notifier<Map<String, String>> {
       await _imageCache()
           .putFile(url, await file.readAsBytes(), fileExtension: 'jpg');
     } catch (_) {}
+    if (!identical(_items[item.petId], item)) {
+      await storage.deletePetPhoto(url);
+      return;
+    }
     // Not awaited: Firestore applies it locally at once and syncs it.
     doc.update({'photoUrl': url}).catchError((Object e, StackTrace st) {
       reportError(e, st, 'pet photo url save failed');

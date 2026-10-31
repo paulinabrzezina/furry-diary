@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/providers/auth_provider.dart';
 import '../../../core/services/error_reporter.dart';
 import '../../../core/utils/network_error.dart';
+import '../../../core/utils/save_with_timeout.dart';
 import '../../../core/providers/locale_provider.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/utils/date_utils.dart';
@@ -1145,6 +1146,7 @@ class _PendingInviteState extends ConsumerState<_PendingInvite> {
   Future<void> _respond({required bool accept}) async {
     final l10n = AppLocalizations.of(context);
     final repo = ref.read(petRepositoryProvider);
+    final messenger = ScaffoldMessenger.of(context);
     setState(() => _busy = true);
     try {
       if (accept) {
@@ -1152,13 +1154,14 @@ class _PendingInviteState extends ConsumerState<_PendingInvite> {
         // screen switches to the normal pet view by itself.
         await repo.acceptInvite(widget.pet.id);
       } else {
-        await repo.declineInvite(widget.pet.id);
-        if (mounted) context.pop();
+        // Leave first: the decline applies locally at once, the screen then
+        // rebuilds as "pet unavailable" and this widget is gone.
+        context.pop();
+        await saveWithTimeout(repo.declineInvite(widget.pet.id));
       }
     } catch (e, st) {
       reportError(e, st, 'Invite response failed');
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      messenger.showSnackBar(SnackBar(
         content: Text(errorMessage(l10n, e)),
         behavior: SnackBarBehavior.floating,
       ));

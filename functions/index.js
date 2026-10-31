@@ -41,6 +41,9 @@ const {
   isRecentLogin,
   storagePathFromUrl,
   invitesSentBy,
+  downloadUrlBase,
+  downloadUrlPrefix,
+  isCanonicalDownloadUrl,
 } = require("./logic");
 
 // Region matching the Firestore location (eur3) – minimizes latency and egress
@@ -74,6 +77,29 @@ async function alreadyHandled(eventId) {
     return false;
   } catch (e) {
     if (e.code === 6) return true; // 6 = ALREADY_EXISTS (gRPC)
+    throw e;
+  }
+}
+
+/**
+ * sendToUsers for one trigger event, at most once. A failed send releases
+ * the claim – otherwise a redelivery of the same event would be skipped and
+ * the push lost.
+ * @param {string} eventId unique event id (event.id)
+ * @param {string[]} uids recipients
+ * @param {(locale: string) => {title: string, body: string}} messageFor
+ *   see sendToUsers
+ * @param {Object<string,string>} data see sendToUsers
+ */
+async function sendOnce(eventId, uids, messageFor, data) {
+  if (await alreadyHandled(eventId)) return;
+  try {
+    await sendToUsers(uids, messageFor, data);
+  } catch (e) {
+    if (eventId) {
+      await db.collection("_pushDedup").doc(eventId).delete()
+          .catch(() => {});
+    }
     throw e;
   }
 }
@@ -142,9 +168,8 @@ exports.onPetInvite = onDocumentUpdated("pets/{petId}", async (event) => {
   const after = event.data.after.data() || {};
   const added = newlyInvited(before, after);
   if (added.length === 0) return;
-  if (await alreadyHandled(event.id)) return;
-
-  await sendToUsers(
+  await sendOnce(
+    event.id,
     added,
     (locale) => inviteMessage(locale, after.name),
     {
@@ -368,12 +393,12 @@ exports.onEventCreated = onDocumentCreated("events/{eventId}", async (event) => 
   const ownerIds = pet.get("ownerIds") || [];
   const recipients = eventRecipients(data, ownerIds);
   if (recipients.length === 0) return;
-  if (await alreadyHandled(event.id)) return;
 
   const petName = pet.get("name");
   const assigned = announcedAsAssigned(data, recipients);
 
-  await sendToUsers(
+  await sendOnce(
+    event.id,
     recipients,
     (locale) => assigned ?
       assignedMessage(locale, petName) : eventMessage(locale, petName),
@@ -404,10 +429,10 @@ exports.onEventAssigned = onDocumentUpdated("events/{eventId}",
       const recipient =
         assignmentRecipient(before, after, pet.get("ownerIds") || []);
       if (!recipient) return;
-      if (await alreadyHandled(event.id)) return;
 
       const petName = pet.get("name");
-      await sendToUsers(
+      await sendOnce(
+          event.id,
           [recipient],
           (locale) => assignedMessage(locale, petName),
           {
@@ -442,19 +467,49 @@ exports.onPetPhotoChanged = onDocumentUpdated("pets/{petId}", async (event) => {
   await deletePhotoIfUnused(before.photoUrl, replacedPhotoPath(before, after));
 });
 
+/** Start of the download URLs of this project's bucket. */
+function photoUrlBase() {
+  return downloadUrlBase(process.env.FIREBASE_STORAGE_EMULATOR_HOST,
+      getStorage().bucket().name);
+}
+
+/**
+ * Object paths under [prefix] that some pet shows as its photo, whatever the
+ * token – the range query matches the URL only up to the token.
+ * @param {string} base photoUrlBase()
+ * @param {string} prefix object path or folder prefix
+ * @return {Promise<Set<string>>} paths in use
+ */
+async function photosInUse(base, prefix) {
+  const start = downloadUrlPrefix(base, prefix);
+  const snap = await db.collection("pets")
+      .where("photoUrl", ">=", start)
+      .where("photoUrl", "<", start + "")
+      .select("photoUrl").get();
+  const paths = new Set();
+  for (const doc of snap.docs) {
+    const path = storagePathFromUrl(doc.get("photoUrl"));
+    if (path) paths.add(path);
+  }
+  return paths;
+}
+
 /**
  * Deletes a pet photo unless another pet still shows it. Best-effort: a
  * leftover file is only wasted storage, so errors are logged, not thrown
  * (a throw would make the trigger retry forever).
+ * Only a canonical download URL can lead to a deletion, and "still shown" is
+ * checked by object path, not by the whole URL – otherwise a co-owner could
+ * set a crafted token for another owner's file and then clear it.
  * @param {string|undefined} url the photo's download URL
  * @param {string|null} path its storage path (from replacedPhotoPath)
  */
 async function deletePhotoIfUnused(url, path) {
   if (!url || !path) return;
   try {
-    const users = await db.collection("pets")
-        .where("photoUrl", "==", url).limit(1).get();
-    if (!users.empty) return;
+    const base = photoUrlBase();
+    if (!isCanonicalDownloadUrl(url, base, path)) return;
+    if ((await photosInUse(base, path)).has(path)) return;
     await getStorage().bucket().file(path).delete({ignoreNotFound: true});
   } catch (e) {
     console.warn(`photo cleanup failed for ${path}`, e);
@@ -495,14 +550,8 @@ async function deletePetData(petId) {
 /**
  * Deletes the caller's account and data (callable; Google Play requires
  * in-app account deletion). Runs with the Admin SDK so it can remove
- * everything in one go, including the append-only auth log:
- * - pets the caller owns alone, with events, weights and photos,
- * - the caller's membership in shared pets (those stay with the other
- *   owners; onPetOwnersChanged then drops the caller from viewerIds),
- * - pending invites to the caller, the caller's personal events,
- * - the profile with its subcollections, photos no remaining pet uses,
- * - finally the Firebase Auth user.
- * Idempotent: a failed run can simply be retried (Auth is deleted last).
+ * everything in one go, including the append-only auth log (see
+ * deleteUserAndData).
  */
 exports.deleteAccount = onCall(async (request) => {
   const uid = request.auth && request.auth.uid;
@@ -511,8 +560,53 @@ exports.deleteAccount = onCall(async (request) => {
   if (!isRecentLogin(request.auth.token.auth_time, Date.now() / 1000)) {
     throw new HttpsError("failed-precondition", "recent-login-required");
   }
-  const email = String(request.auth.token.email || "").toLowerCase();
+  await deleteUserAndData(uid,
+      String(request.auth.token.email || "").toLowerCase());
+  return {ok: true};
+});
 
+/**
+ * Deletes another user's account and data (callable, admin panel). Same
+ * cleanup as deleteAccount – the client can't do it: the auth log is
+ * append-only even for admins, and the Auth user needs the Admin SDK.
+ */
+exports.adminDeleteUser = onCall(async (request) => {
+  const caller = request.auth && request.auth.uid;
+  if (!caller) throw new HttpsError("unauthenticated", "Sign-in required.");
+  const profile = await db.collection("users").doc(caller).get();
+  if (!profile.exists || profile.get("role") !== "admin") {
+    throw new HttpsError("permission-denied", "Admins only.");
+  }
+  const uid = request.data && request.data.uid;
+  if (typeof uid !== "string" || !uid || uid.includes("/")) {
+    throw new HttpsError("invalid-argument", "uid required.");
+  }
+  if (uid === caller) {
+    throw new HttpsError("failed-precondition", "Use deleteAccount.");
+  }
+  let email = "";
+  try {
+    email = String((await getAuth().getUser(uid)).email || "").toLowerCase();
+  } catch (e) {
+    if (e.code !== "auth/user-not-found") throw e; // retry after a partial run
+  }
+  await deleteUserAndData(uid, email);
+  return {ok: true};
+});
+
+/**
+ * Deletes a user's account and data:
+ * - pets the user owns alone, with events, weights and photos,
+ * - the user's membership in shared pets (those stay with the other
+ *   owners; onPetOwnersChanged then drops the user from viewerIds),
+ * - pending invites to the user, the user's personal events,
+ * - the profile with its subcollections, photos no remaining pet uses,
+ * - finally the Firebase Auth user.
+ * Idempotent: a failed run can simply be retried (Auth is deleted last).
+ * @param {string} uid the user
+ * @param {string} email the user's e-mail (lowercase, "" if unknown)
+ */
+async function deleteUserAndData(uid, email) {
   const pets = db.collection("pets");
   const [owned, invited] = await Promise.all([
     pets.where("ownerIds", "array-contains", uid).get(),
@@ -550,17 +644,17 @@ exports.deleteAccount = onCall(async (request) => {
       .where("userId", "==", uid).where("petId", "==", null));
 
   // Photos: keep only files a remaining pet still points at (exact object
-  // path). Best-effort – a storage hiccup must not leave a half-deleted
-  // account behind.
+  // path) – any pet, also one the user left earlier. Best-effort – a storage
+  // hiccup must not leave a half-deleted account behind.
   try {
-    const keep = new Set();
+    const prefix = `pet_photos/${uid}/`;
+    const keep = await photosInUse(photoUrlBase(), prefix);
     for (const doc of [...owned.docs, ...invited.docs]) {
       const snap = await doc.ref.get();
       const path = snap.exists ? storagePathFromUrl(snap.get("photoUrl")) : null;
       if (path) keep.add(path);
     }
-    const [files] = await getStorage().bucket()
-        .getFiles({prefix: `pet_photos/${uid}/`});
+    const [files] = await getStorage().bucket().getFiles({prefix});
     for (const file of files) {
       if (!keep.has(file.name)) await file.delete({ignoreNotFound: true});
     }
@@ -571,13 +665,17 @@ exports.deleteAccount = onCall(async (request) => {
   // Tombstone BEFORE removing the profile: the rules refuse to recreate
   // users/{uid} (or its auth log) for a deleted uid – a still-open app
   // session would otherwise write the profile back while its token is valid.
-  await db.collection("deletedUsers").doc(uid)
-      .set({deletedAt: FieldValue.serverTimestamp()});
-  await db.recursiveDelete(db.collection("users").doc(uid));
+  const tombstone = db.collection("deletedUsers").doc(uid);
+  await tombstone.set({deletedAt: FieldValue.serverTimestamp()});
   try {
+    await db.recursiveDelete(db.collection("users").doc(uid));
     await getAuth().deleteUser(uid);
   } catch (e) {
-    if (e.code !== "auth/user-not-found") throw e;
+    if (e.code === "auth/user-not-found") return;
+    // The account still exists: without its profile and with the tombstone
+    // the app could never recreate it – the user would be locked out until
+    // a retry succeeds. Drop the tombstone; a retry writes it again.
+    await tombstone.delete().catch(() => {});
+    throw e;
   }
-  return {ok: true};
-});
+}

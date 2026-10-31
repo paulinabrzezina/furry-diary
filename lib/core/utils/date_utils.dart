@@ -28,7 +28,7 @@ abstract final class AppDateUtils {
     if (isSameDay(date, today)) {
       return locale == 'pl' ? 'Dziś' : 'Today';
     }
-    if (isSameDay(date, today.add(const Duration(days: 1)))) {
+    if (daysBetween(today, date) == 1) {
       return locale == 'pl' ? 'Jutro' : 'Tomorrow';
     }
     return formatDate(date, locale: locale);
@@ -60,6 +60,14 @@ abstract final class AppDateUtils {
 
   /// Midnight of the given day (drops the time of day).
   static DateTime dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
+
+  /// Calendar days from [from] to [to] (negative if [to] is earlier). Counted
+  /// on UTC dates: local midnights around a DST change are 23 or 25 hours
+  /// apart, so `.inDays` of their difference came out a day short.
+  static int daysBetween(DateTime from, DateTime to) =>
+      DateTime.utc(to.year, to.month, to.day)
+          .difference(DateTime.utc(from.year, from.month, from.day))
+          .inDays;
 
   /// Parses a date from a URL query parameter, validating the 2000–2100 range.
   /// Returns null for invalid or out-of-range dates.

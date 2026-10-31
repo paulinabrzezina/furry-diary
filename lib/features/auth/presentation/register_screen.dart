@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/router/app_router.dart';
+import '../../../core/services/error_reporter.dart';
+import '../../../core/utils/network_error.dart';
 import '../../../l10n/app_localizations.dart';
 import '../data/auth_repository.dart';
 import '../../../shared/widgets/gradient_button.dart';
@@ -55,6 +57,13 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
           _ => l10n.authErrorGeneric,
         };
       });
+    } catch (e, st) {
+      // E.g. the account was created but writing the profile failed – the
+      // error used to escape unhandled, without a message.
+      reportError(e, st, 'Registration failed');
+      if (!mounted) return;
+      setState(() => _errorMessage =
+          isNetworkError(e) ? l10n.commonNoConnection : l10n.authErrorGeneric);
     } finally {
       if (mounted) setState(() => _loading = false);
     }

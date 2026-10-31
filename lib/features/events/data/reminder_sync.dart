@@ -55,12 +55,18 @@ class ReminderSpec {
 /// uses, so a reminder scheduled there is replaced (not duplicated) here.
 int reminderIdFor(String eventId) => eventId.hashCode & 0x7FFFFFFF;
 
+/// How far ahead the occurrences of a series get their reminders.
+const seriesReminderHorizon = Duration(days: 7);
+
+/// At most this many reminders per series.
+const seriesRemindersAhead = 7;
+
 /// Computes the reminders this device should have scheduled, from the events
 /// visible to the user (own AND co-owned pets).
 ///
 /// - regular events: not done, with a reminder whose moment is still ahead,
-/// - fixed-series templates: the next occurrence whose reminder is still ahead
-///   (skipping exceptions and completed dates).
+/// - fixed-series templates: the occurrences of the next week whose reminder
+///   is still ahead (skipping exceptions and completed dates).
 ///
 /// Events assigned to another co-owner are skipped – only the person
 /// responsible ([PetEvent.assigneeId]) is reminded.
@@ -107,13 +113,31 @@ List<ReminderSpec> computeReminders({
     final rec = t.recurrence;
     if (rec == null || t.reminderMinutes == null || !mine(t)) continue;
     final lead = Duration(minutes: t.reminderMinutes!);
-    // The first occurrence whose reminder moment (occurrence - lead) is after now.
-    final next = rec.nextOccurrenceFrom(
-      templateDateTime: t.dateTime,
-      from: now.add(lead).add(const Duration(microseconds: 1)),
-      exceptions: [...t.recurrenceExceptions, ...t.recurrenceCompletions],
-    );
-    if (next != null) result.add(spec(t, next, next.subtract(lead), series: true));
+    final skip = [...t.recurrenceExceptions, ...t.recurrenceCompletions];
+    // The occurrences whose reminder moment (occurrence - lead) is after now,
+    // up to a week ahead: with only the next one, a dismissed reminder of an
+    // "every 8 h" (or daily) series was the last one until the app was
+    // opened again. The first keeps the template's id (the repository
+    // schedules and cancels that one); the others get one per occurrence.
+    final horizon = now.add(lead).add(seriesReminderHorizon);
+    var from = now.add(lead).add(const Duration(microseconds: 1));
+    for (var i = 0; i < seriesRemindersAhead; i++) {
+      final next = rec.nextOccurrenceFrom(
+          templateDateTime: t.dateTime, from: from, exceptions: skip);
+      if (next == null || (i > 0 && next.isAfter(horizon))) break;
+      final s = spec(t, next, next.subtract(lead), series: true);
+      result.add(i == 0
+          ? s
+          : ReminderSpec(
+              id: reminderIdFor('${t.id}@${rec.occurrenceKey(next)}'),
+              eventId: s.eventId,
+              title: s.title,
+              body: s.body,
+              at: s.at,
+              occurrence: s.occurrence,
+            ));
+      from = next.add(const Duration(microseconds: 1));
+    }
   }
 
   result.sort((a, b) => a.at.compareTo(b.at));

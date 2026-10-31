@@ -263,6 +263,46 @@ function replacedPhotoPath(before, after) {
   return ((before.ownerIds) || []).includes(uploader) ? path : null;
 }
 
+/**
+ * Start of every download URL the client SDK's getDownloadURL() returns for
+ * this bucket (`<origin>/v0/b/<bucket>/o/`).
+ * @param {string|undefined} emulatorHost FIREBASE_STORAGE_EMULATOR_HOST, if set
+ * @param {string} bucket bucket name
+ * @return {string} URL prefix
+ */
+function downloadUrlBase(emulatorHost, bucket) {
+  const origin = emulatorHost ?
+    `http://${emulatorHost}` : "https://firebasestorage.googleapis.com";
+  return `${origin}/v0/b/${bucket}/o/`;
+}
+
+/**
+ * Prefix shared by all canonical download URLs of objects whose path starts
+ * with [path] (any token). A Firestore range query on it finds every pet
+ * showing such a file, whatever its token – unlike an exact-URL match, which a
+ * crafted token defeats.
+ * @param {string} base downloadUrlBase()
+ * @param {string} path object path, or a folder prefix ending with "/"
+ * @return {string} URL prefix (append "?" for one exact object)
+ */
+function downloadUrlPrefix(base, path) {
+  return base + encodeURIComponent(path);
+}
+
+/**
+ * Whether [url] is a canonical download URL of exactly [path] – the only
+ * kind the app writes. Anything else in photoUrl was crafted by a client and
+ * must never lead to deleting a file.
+ * @param {string|undefined} url the URL
+ * @param {string} base downloadUrlBase()
+ * @param {string} path object path
+ * @return {boolean} true if canonical
+ */
+function isCanonicalDownloadUrl(url, base, path) {
+  return typeof url === "string" &&
+    url.startsWith(downloadUrlPrefix(base, path) + "?");
+}
+
 /** Co-care invitations one user may send per window. */
 const INVITE_LIMIT = 20;
 /** Length of the invitation rate-limit window (ms). */
@@ -327,4 +367,7 @@ module.exports = {
   isRecentLogin,
   storagePathFromUrl,
   invitesSentBy,
+  downloadUrlBase,
+  downloadUrlPrefix,
+  isCanonicalDownloadUrl,
 };

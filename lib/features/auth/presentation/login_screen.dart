@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -35,6 +37,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   // Brute-force protection – lockout after consecutive failed attempts
   int _failedAttempts = 0;
   DateTime? _lockedUntil;
+  Timer? _unlockTimer;
 
   static const _maxAttempts = 5;
   static const _lockDurations = [30, 120, 300]; // seconds: 30s, 2min, 5min
@@ -43,6 +46,19 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   bool get _isLocked =>
       _lockedUntil != null && DateTime.now().isBefore(_lockedUntil!);
+
+  /// Rebuilds when the lockout ends – nothing else does, and the sign-in
+  /// button stayed disabled until some unrelated setState.
+  void _scheduleUnlock() {
+    _unlockTimer?.cancel();
+    final until = _lockedUntil;
+    if (until == null) return;
+    final wait = until.difference(DateTime.now());
+    if (wait.isNegative) return;
+    _unlockTimer = Timer(wait, () {
+      if (mounted) setState(() {});
+    });
+  }
 
   String _lockMessage(AppLocalizations l10n) {
     final remaining = _lockedUntil!.difference(DateTime.now());
@@ -65,6 +81,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         _lockedUntil = DateTime.fromMillisecondsSinceEpoch(lockedUntilMs);
       }
     });
+    _scheduleUnlock();
   }
 
   void _recordFailure() {
@@ -74,6 +91,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           .clamp(0, _lockDurations.length - 1);
       final duration = _lockDurations[lockIndex];
       _lockedUntil = DateTime.now().add(Duration(seconds: duration));
+      _scheduleUnlock();
     }
     SharedPreferences.getInstance().then((prefs) {
       prefs.setInt(_kPrefAttempts, _failedAttempts);
@@ -96,6 +114,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   @override
   void dispose() {
+    _unlockTimer?.cancel();
     _emailCtrl.dispose();
     _passwordCtrl.dispose();
     super.dispose();
@@ -164,13 +183,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       if (!mounted) return;
       setState(() => _googleLoading = false);
       await _showLinkingDialog(e.email, e.googleCredential);
-    } on Exception catch (e) {
+    } on Exception catch (e, st) {
+      // The details go to Crashlytics, not on screen (raw, not localized).
+      reportError(e, st, 'Google sign-in failed');
       if (!mounted) return;
-      // TODO: remove after diagnosis
-      final detail = e is FirebaseAuthException ? '[${e.code}] ${e.message}' : e.toString();
-      setState(() => _errorMessage = isNetworkError(e)
-          ? AppLocalizations.of(context).commonNoConnection
-          : detail);
+      final l10n = AppLocalizations.of(context);
+      setState(() => _errorMessage =
+          isNetworkError(e) ? l10n.commonNoConnection : l10n.authErrorGeneric);
     } finally {
       if (mounted) setState(() => _googleLoading = false);
     }

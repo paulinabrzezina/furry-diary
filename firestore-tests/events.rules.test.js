@@ -15,7 +15,9 @@ import {
   assertSucceeds,
   initializeTestEnvironment,
 } from "@firebase/rules-unit-testing";
-import {doc, deleteDoc, getDoc, setDoc, updateDoc} from "firebase/firestore";
+import {
+  doc, deleteDoc, getDoc, setDoc, Timestamp, updateDoc,
+} from "firebase/firestore";
 
 const rulesPath =
   join(dirname(fileURLToPath(import.meta.url)), "..", "firestore.rules");
@@ -53,6 +55,7 @@ describe("reguły /events i /weights – walidacja pól", () => {
   function eventDoc(over) {
     return {
       userId: "alice", petId: "p1", title: "Szczepienie",
+      dateTime: Timestamp.fromMillis(Date.now() + 86400000),
       viewerIds: ["alice"], isTemplate: false, ...over,
     };
   }
@@ -272,21 +275,21 @@ describe("reguły /events i /weights – walidacja pól", () => {
         await seed("pets/p1", petShared);
         await assertSucceeds(
           setDoc(doc(db("bob"), "weights/w1"),
-              {petId: "p1", userId: "bob", weight: 5.0}),
+              {petId: "p1", userId: "bob", weight: 5.0, date: Timestamp.now()}),
         );
         await assertFails(
           setDoc(doc(db("alice"), "weights/w2"),
-              {petId: "p1", userId: "bob", weight: 5.0}),
+              {petId: "p1", userId: "bob", weight: 5.0, date: Timestamp.now()}),
         );
         await assertFails(
           setDoc(doc(db("mallory"), "weights/w3"),
-              {petId: "p1", userId: "mallory", weight: 5.0}),
+              {petId: "p1", userId: "mallory", weight: 5.0, date: Timestamp.now()}),
         );
       });
 
   test("waga: współwłaściciel czyta i usuwa, obcy nie", async () => {
     await seed("pets/p1", petShared);
-    await seed("weights/w1", {petId: "p1", userId: "alice", weight: 5.0});
+    await seed("weights/w1", {petId: "p1", userId: "alice", weight: 5.0, date: Timestamp.now()});
     await assertSucceeds(getDoc(doc(db("bob"), "weights/w1")));
     await assertFails(getDoc(doc(db("mallory"), "weights/w1")));
     await assertSucceeds(deleteDoc(doc(db("bob"), "weights/w1")));

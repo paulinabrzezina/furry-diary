@@ -9,6 +9,7 @@ import '../../../core/utils/network_error.dart';
 import '../../../core/utils/input_sanitizer.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../shared/widgets/dialog_actions.dart';
+import '../../../shared/widgets/error_view.dart';
 import '../../../shared/widgets/gradient_button.dart';
 import '../data/weight_providers.dart';
 import '../data/weight_repository.dart';
@@ -84,8 +85,11 @@ class _WeightTabContentState extends ConsumerState<WeightTabContent> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // An error is not "loading" – the spinner used to spin forever.
+          if (async.hasError && !async.hasValue)
+            SizedBox(height: 200, child: ErrorView(error: async.error!))
           // Loading is not "empty" – the empty text used to flash first.
-          if (!async.hasValue)
+          else if (!async.hasValue)
             const SizedBox(
               height: 200,
               child: Center(child: CircularProgressIndicator()),
@@ -710,8 +714,12 @@ class _WeightSheetState extends ConsumerState<_WeightSheet> {
     super.dispose();
   }
 
-  static double? _parse(String? v) =>
-      v == null ? null : double.tryParse(v.trim().replaceAll(',', '.'));
+  /// Null also for "NaN" / "Infinity", which `double.tryParse` accepts – NaN
+  /// passed every range check (all comparisons with it are false).
+  static double? _parse(String? v) {
+    final d = v == null ? null : double.tryParse(v.trim().replaceAll(',', '.'));
+    return d != null && d.isFinite ? d : null;
+  }
 
   void _submit() {
     if (!_formKey.currentState!.validate()) return;

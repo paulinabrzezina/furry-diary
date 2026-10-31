@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:furry_diary/features/auth/data/auth_repository.dart';
 import 'package:furry_diary/features/auth/presentation/verify_email_screen.dart';
@@ -11,6 +12,7 @@ void main() {
   late MockAuthRepository mockAuth;
 
   setUp(() {
+    SharedPreferences.setMockInitialValues({});
     mockAuth = MockAuthRepository();
     stubAuthRepository(mockAuth);
   });
@@ -44,6 +46,19 @@ void main() {
 
   group('initState', () {
     testWidgets('sends verification email on mount', (tester) async {
+      await tester.pumpWidget(buildVerify());
+      await tester.pumpAndSettle();
+
+      verify(() => mockAuth.sendEmailVerification()).called(1);
+    });
+
+    testWidgets('does not send again when reopened within an hour',
+        (tester) async {
+      // Every cold start of an unverified user sent one – Firebase then
+      // answered too-many-requests, also to "Send again".
+      await tester.pumpWidget(buildVerify());
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
       await tester.pumpWidget(buildVerify());
       await tester.pumpAndSettle();
 

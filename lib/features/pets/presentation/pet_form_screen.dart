@@ -59,6 +59,10 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
   bool _showValidationError = false;
   bool _populated = false;
 
+  /// The pet as the form was filled from – only fields that differ from it
+  /// are saved, so a co-owner's edit made meanwhile isn't reverted.
+  Pet? _original;
+
   bool get _isEditing => widget.petId != null;
 
   /// Known up front for a new pet too – the photo queue needs it. Fixed for
@@ -98,6 +102,7 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
   }
 
   void _populateFromPet(Pet pet) {
+    _original = pet;
     _nameCtrl.text = pet.name;
     _breedCtrl.text = pet.breed ?? '';
     _colorCtrl.text = pet.color ?? '';
@@ -197,6 +202,18 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
       if (userId == null) throw StateError('User not authenticated');
       final photoQueue = ref.read(petPhotoQueueProvider.notifier);
       final petId = _petId;
+      final newPhoto = _newPhotoFile;
+      var photoFailed = false;
+      if (_photoRemoved && newPhoto == null) {
+        // Before the pet write: an upload of the removed photo finishing
+        // while the write is pending would otherwise set photoUrl back.
+        try {
+          await photoQueue.remove(petId);
+        } catch (e, st) {
+          reportError(e, st, 'pet photo queue failed');
+          photoFailed = true;
+        }
+      }
 
       final name = InputSanitizer.sanitizeRequired(_nameCtrl.text, maxLength: 50);
       final breed = InputSanitizer.sanitize(_breedCtrl.text, maxLength: 50);
@@ -235,7 +252,7 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
             distinguishingMarks: marks,
             chipNumber: chipNumber,
             registryLink: registryLink,
-          )));
+          ), original: _original));
         }
       } else {
         synced = await saveWithTimeout(repo.addPet(
@@ -255,14 +272,10 @@ class _PetFormScreenState extends ConsumerState<PetFormScreen> {
 
       // After the pet write: the queue skips photos of pets it can't find.
       // Storage has no offline queue, so the photo uploads in the background.
-      final newPhoto = _newPhotoFile;
-      var photoFailed = false;
       try {
         if (newPhoto != null) {
           await photoQueue.enqueue(
               petId: petId, userId: userId, source: newPhoto);
-        } else if (_photoRemoved) {
-          await photoQueue.remove(petId);
         }
       } catch (e, st) {
         // The pet is already saved – a photo that couldn't be queued (e.g.

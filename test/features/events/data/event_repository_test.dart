@@ -524,7 +524,9 @@ void main() {
       final data = await readData('tmpl-1');
       final endDate =
           (data['recurrence']['endDate'] as Timestamp).toDate();
-      expect(endDate, DateTime(2025, 6, 9, 23, 59, 59));
+      // Day-based series: through the whole previous day (what the picker
+      // stores), so the form and the description show the last day left.
+      expect(endDate, DateTime(2025, 6, 9));
       final rec = RecurrenceConfig.fromMap(
           Map<String, dynamic>.from(data['recurrence'] as Map));
       expect(rec.isAfterEnd(DateTime(2025, 6, 9, 23)), isFalse);

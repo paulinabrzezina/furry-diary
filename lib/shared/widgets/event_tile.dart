@@ -49,9 +49,7 @@ class AppEventTile extends ConsumerWidget {
     final timeLabel = AppDateUtils.formatTime(event.dateTime);
     // Whole days past the due date (0 while it is still the same day).
     final overdueDays = !muted && !event.isDone && !event.isTemplate
-        ? AppDateUtils.dateOnly(now)
-            .difference(AppDateUtils.dateOnly(event.dateTime))
-            .inDays
+        ? AppDateUtils.daysBetween(event.dateTime, now)
         : 0;
 
     return Padding(

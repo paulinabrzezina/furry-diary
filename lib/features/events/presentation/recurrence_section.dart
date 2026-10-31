@@ -86,10 +86,14 @@ class _RecurrenceSectionState extends State<RecurrenceSection> {
 
   Future<void> _pickEndDate(BuildContext context) async {
     final l10n = AppLocalizations.of(context);
+    final today = DateUtils.dateOnly(DateTime.now());
+    final initial = _endDate ?? today.add(const Duration(days: 30));
     final picked = await showDatePicker(
       context: context,
-      initialDate: _endDate ?? DateTime.now().add(const Duration(days: 30)),
-      firstDate: DateTime.now(),
+      initialDate: initial,
+      // An ended series (or one cut with "delete from here") keeps a past
+      // end date – the picker asserts when it is before firstDate.
+      firstDate: initial.isBefore(today) ? DateUtils.dateOnly(initial) : today,
       lastDate: DateTime(2100),
       helpText: l10n.recurrenceSeriesEndDate,
     );

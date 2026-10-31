@@ -133,7 +133,7 @@ class AuthRepository implements IAuthRepository {
   /// Throws [GoogleAccountLinkingRequired] when the email is already registered with a password.
   @override
   Future<UserCredential?> signInWithGoogle() async {
-    final googleUser = await GoogleSignIn().signIn();
+    final googleUser = await _googleSignIn().signIn();
     if (googleUser == null) return null; // cancelled
 
     final googleAuth = await googleUser.authentication;
@@ -203,7 +203,19 @@ class AuthRepository implements IAuthRepository {
       synced = true;
     } catch (_) {}
     await _auth.signOut();
+    await _signOutOfGoogle();
     if (synced) await _clearLocalCache();
+  }
+
+  /// Forgets the Google account picked at sign-in. Otherwise the plugin keeps
+  /// it and the next "Sign in with Google" on this device signs the same
+  /// account straight back in, without the account picker. Best-effort.
+  Future<void> _signOutOfGoogle() async {
+    try {
+      await _googleSignIn().signOut().timeout(const Duration(seconds: 3));
+    } catch (e) {
+      debugPrint('Google sign-out failed: $e');
+    }
   }
 
   /// Whether the account signs in with a password (→ the deletion dialog asks
@@ -230,6 +242,7 @@ class AuthRepository implements IAuthRepository {
     // The Auth user no longer exists – end the local session (local
     // reminders are cleared by ReminderSync when auth becomes null).
     await _auth.signOut();
+    await _signOutOfGoogle();
     await _clearLocalCache();
   }
 
@@ -252,6 +265,9 @@ class AuthRepository implements IAuthRepository {
           email: user.email ?? '', password: password ?? ''));
       return;
     }
+    // Show the account picker: a cached other account (shared device) would
+    // be picked silently and fail as user-mismatch.
+    await _signOutOfGoogle();
     final googleUser = await _googleSignIn().signIn();
     if (googleUser == null) throw const ReauthCancelled();
     final googleAuth = await googleUser.authentication;

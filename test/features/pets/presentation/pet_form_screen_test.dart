@@ -65,8 +65,8 @@ class OfflinePetRepository extends PetRepository {
   }
 
   @override
-  Future<void> updatePet(Pet pet) {
-    unawaited(super.updatePet(pet));
+  Future<void> updatePet(Pet pet, {Pet? original}) {
+    unawaited(super.updatePet(pet, original: original));
     return _neverAcknowledged.future;
   }
 }

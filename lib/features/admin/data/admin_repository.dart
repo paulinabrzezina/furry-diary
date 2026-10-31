@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../core/constants/app_constants.dart';
@@ -32,61 +33,14 @@ class AdminRepository implements IAdminRepository {
   Future<void> setUserRole(String uid, UserRole role) =>
       _users.setRole(uid, role);
 
+  /// Deletes the account and all its data through the `adminDeleteUser`
+  /// callable – the client can't: the auth log is append-only even for
+  /// admins, and removing the Firebase Auth user needs the Admin SDK.
   @override
   Future<void> deleteUser(String uid) async {
-    final firestore = FirebaseFirestore.instance;
-
-    // 1. Pets – delete if the only owner, otherwise just remove the reference
-    final petsSnap = await firestore
-        .collection(AppConstants.petsCollection)
-        .where('ownerIds', arrayContains: uid)
-        .get();
-
-    final petBatch = firestore.batch();
-    for (final doc in petsSnap.docs) {
-      final owners = (doc.data()['ownerIds'] as List<dynamic>).cast<String>();
-      if (owners.length <= 1) {
-        petBatch.delete(doc.reference);
-      } else {
-        petBatch.update(doc.reference, {
-          'ownerIds': FieldValue.arrayRemove([uid]),
-        });
-      }
-    }
-    await petBatch.commit();
-
-    // 2. User subcollections – delete in batches of 500
-    for (final col in [
-      AppConstants.eventsCollection,
-      AppConstants.weightsCollection,
-      AppConstants.notificationsCollection,
-      AppConstants.authLogCollection,
-    ]) {
-      await _deleteSubcollection(firestore, uid, col);
-    }
-
-    // 3. User profile
-    await firestore.collection(AppConstants.usersCollection).doc(uid).delete();
-  }
-
-  Future<void> _deleteSubcollection(
-      FirebaseFirestore firestore, String uid, String collection) async {
-    const batchSize = 500;
-    while (true) {
-      final snap = await firestore
-          .collection(AppConstants.usersCollection)
-          .doc(uid)
-          .collection(collection)
-          .limit(batchSize)
-          .get();
-      if (snap.docs.isEmpty) break;
-      final batch = firestore.batch();
-      for (final doc in snap.docs) {
-        batch.delete(doc.reference);
-      }
-      await batch.commit();
-      if (snap.docs.length < batchSize) break;
-    }
+    await FirebaseFunctions.instanceFor(region: AppConstants.functionsRegion)
+        .httpsCallable('adminDeleteUser')
+        .call<void>({'uid': uid});
   }
 
   @override

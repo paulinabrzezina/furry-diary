@@ -66,7 +66,7 @@ void main() {
             templates: templates,
             pets: [pet],
             now: now,
-          ).map((r) => r.eventId).toList()
+          ).map((r) => r.eventId).toSet().toList()
             ..sort();
       expect(idsFor('alice'), ['all', 'mine', 'tAll']);
       expect(idsFor('bob'), ['all', 'bobs', 'tAll', 'tBob']);
@@ -148,10 +148,10 @@ void main() {
           uid: 'alice',
           events: [], templates: [tmpl], pets: [pet], now: now);
       // today 12:15 → reminder 11:45 already passed; 11.05 completed → 12.05
-      expect(r.single.at, DateTime(2026, 5, 12, 11, 45));
-      expect(r.single.id, reminderIdFor('t1'));
+      expect(r.first.at, DateTime(2026, 5, 12, 11, 45));
+      expect(r.first.id, reminderIdFor('t1'));
       // the tap opens that occurrence, not the bare template
-      expect(r.single.route,
+      expect(r.first.route,
           '/events/t1?at=${Uri.encodeQueryComponent('2026-05-12T12:15:00.000')}');
     });
 
@@ -162,7 +162,8 @@ void main() {
       final r = computeReminders(
           uid: 'alice',
           events: [tmpl], templates: [tmpl], pets: [pet], now: now);
-      expect(r, hasLength(1));
+      expect(r, hasLength(seriesRemindersAhead));
+      expect(r.map((s) => s.id).toSet(), hasLength(r.length));
     });
 
     test('keeps only the nearest [limit] reminders, sorted', () {
@@ -174,6 +175,36 @@ void main() {
           uid: 'alice',
           events: events, templates: [], pets: [pet], now: now, limit: 3);
       expect(r.map((e) => e.eventId), ['e4', 'e3', 'e2']);
+    });
+
+    test('a series gets reminders for its next doses, not only the first', () {
+      // Dismissing the 07:45 reminder of an "every 8 h" series without
+      // opening the app must not end the reminders.
+      const every8h = RecurrenceConfig(
+          type: RecurrenceType.fixed, interval: 8, unit: RecurrenceUnit.hours);
+      final tmpl = event(
+          id: 't8',
+          isTemplate: true,
+          recurrence: every8h,
+          at: DateTime(2026, 5, 1, 8));
+      final r = computeReminders(
+          uid: 'alice', events: [], templates: [tmpl], pets: [pet], now: now);
+      expect(r, hasLength(seriesRemindersAhead));
+      expect(r.map((s) => s.id).toSet(), hasLength(seriesRemindersAhead));
+      expect(r.first.id, reminderIdFor('t8'));
+      for (var i = 1; i < r.length; i++) {
+        expect(r[i].occurrence!.difference(r[i - 1].occurrence!),
+            const Duration(hours: 8));
+      }
+    });
+
+    test('a series gets no reminders beyond a week', () {
+      const weekly = RecurrenceConfig(
+          type: RecurrenceType.fixed, interval: 1, unit: RecurrenceUnit.weeks);
+      final tmpl = event(id: 'tw', isTemplate: true, recurrence: weekly);
+      final r = computeReminders(
+          uid: 'alice', events: [], templates: [tmpl], pets: [pet], now: now);
+      expect(r, hasLength(1));
     });
 
     test('a stored interval of 0 does not hang', () {

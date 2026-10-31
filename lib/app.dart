@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'core/providers/clock_provider.dart';
+import 'core/services/migration_service.dart';
 import 'core/providers/user_provider.dart';
 import 'core/providers/locale_provider.dart';
 import 'core/providers/theme_mode_provider.dart';
@@ -177,6 +179,8 @@ class _FurryDiaryAppState extends ConsumerState<FurryDiaryApp>
     ref.invalidate(reminderSyncProvider);
     // The calendar window moves with time (new series occurrences come in).
     ref.invalidate(calendarSyncProvider);
+    // Overdue / upcoming lists depend on the time of day.
+    ref.invalidate(clockProvider);
     // The connection may be back – upload photos picked offline.
     ref.read(petPhotoQueueProvider.notifier).retryNow();
   }
@@ -248,6 +252,10 @@ class _FurryDiaryAppState extends ConsumerState<FurryDiaryApp>
     // Events copied into the device calendar chosen in Settings (synced to
     // Google Calendar by Android) – off unless the user turned it on.
     ref.listen(calendarSyncProvider, (_, __) {});
+
+    // One-time move of legacy data – also for a session that started signed
+    // out (the splash, which used to be its only listener, shows once).
+    ref.listen(dataMigrationProvider, (_, __) {});
 
     return MaterialApp.router(
       title: 'FurryDiary',

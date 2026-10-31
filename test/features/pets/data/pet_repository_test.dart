@@ -149,6 +149,20 @@ void main() {
       expect((await readPet(base.id)).chipNumber, '1112223334');
     });
 
+    test("with the original, a co-owner's concurrent edit survives", () async {
+      // The form shows `base`; meanwhile a co-owner sets the breed.
+      await firestore
+          .collection(AppConstants.petsCollection)
+          .doc(base.id)
+          .update({'breed': 'Maine Coon'});
+
+      await repo.updatePet(base.copyWith(name: 'Luna'), original: base);
+
+      final saved = await readPet(base.id);
+      expect(saved.name, 'Luna');
+      expect(saved.breed, 'Maine Coon');
+    });
+
     test('does not overwrite ownerIds/invitedIds from a stale form', () async {
       // The form holds `base` (single owner). Meanwhile an invitee accepted
       // and another invite was sent – saving must not revert that.
