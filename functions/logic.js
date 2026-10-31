@@ -29,7 +29,86 @@ function newlyInvited(before, after) {
 function eventRecipients(data, ownerIds) {
   if (!data || !data.petId || data.isDone) return [];
   const creator = data.userId;
-  return (ownerIds || []).filter((u) => u !== creator);
+  const owners = ownerIds || [];
+  // Assigned to one co-owner – only they are told (unless they created it).
+  if (data.assigneeId && owners.includes(data.assigneeId)) {
+    return data.assigneeId === creator ? [] : [data.assigneeId];
+  }
+  return owners.filter((u) => u !== creator);
+}
+
+/**
+ * The co-owner to notify about an event (re)assigned to them by an edit, or
+ * null. Not when the assignee is unchanged or removed, the event is done or
+ * personal, the assignee isn't an owner (from the pet doc), or they assigned
+ * it to themselves (`assignedBy`, written with every assignment change).
+ * @param {Object} before the event before the write
+ * @param {Object} after the event after the write
+ * @param {string[]} ownerIds the pet's owners (from the pet doc)
+ * @return {string|null} recipient
+ */
+function assignmentRecipient(before, after, ownerIds) {
+  const assignee = after && after.assigneeId;
+  if (!assignee || !after.petId || after.isDone) return null;
+  if (before && before.assigneeId === assignee) return null;
+  if (!(ownerIds || []).includes(assignee)) return null;
+  if (after.assignedBy === assignee) return null;
+  return assignee;
+}
+
+/**
+ * Whether an event stays assigned to [assignee] with the pet's [owners]:
+ * only while the pet is shared and they are still one of its owners – the
+ * same rule as the app's `effectiveAssignee`.
+ * @param {string} assignee the event's assigneeId
+ * @param {string[]} owners the pet's owners
+ * @return {boolean} false to reset the event to everyone
+ */
+function keepsAssignee(assignee, owners) {
+  return (owners || []).length > 1 && owners.includes(assignee);
+}
+
+/**
+ * The owners' e-mails (uid → lower-case e-mail) that name the co-owners in
+ * the app. "" for an owner without an e-mail or a deleted account.
+ * @param {string[]} ownerIds the pet's owners
+ * @param {{uid: string, email?: string}[]} users their Auth records
+ * @return {Object<string, string>} the map
+ */
+function ownerEmailsMap(ownerIds, users) {
+  const emails = {};
+  for (const uid of ownerIds || []) emails[uid] = "";
+  for (const u of users || []) {
+    if (u.uid in emails) emails[u.uid] = (u.email || "").toLowerCase();
+  }
+  return emails;
+}
+
+/**
+ * Whether two uid → e-mail maps are equal (same keys and values).
+ * @param {Object<string, string>|undefined} a one map
+ * @param {Object<string, string>|undefined} b the other
+ * @return {boolean} true if equal
+ */
+function sameEmails(a, b) {
+  const ka = Object.keys(a || {});
+  const kb = Object.keys(b || {});
+  return ka.length === kb.length && ka.every((k) => (b || {})[k] === a[k]);
+}
+
+/**
+ * Whether a newly created event should be announced as assigned ("a task was
+ * assigned to you") rather than as a new event: only when someone picked the
+ * assignee (`assignedBy`, written by the event form). The next occurrence of
+ * an after-done series inherits its assignee without `assignedBy`, so it is
+ * an ordinary new event.
+ * @param {Object} data the event
+ * @param {string[]} recipients who gets the push
+ * @return {boolean} true for the assignment message
+ */
+function announcedAsAssigned(data, recipients) {
+  return !!(data && data.assignedBy) && recipients.length === 1 &&
+    recipients[0] === data.assigneeId;
 }
 
 // ── Notification content localization ────────────────────────────────────────
@@ -67,6 +146,17 @@ function eventMessage(locale, petName) {
     return {title: petName || "a pet", body: "New event"};
   }
   return {title: petName || "zwierzę", body: "Nowe wydarzenie"};
+}
+
+/**
+ * Content of the notification for the co-owner an event was assigned to.
+ * Generic body for the same reason as {@link eventMessage}.
+ */
+function assignedMessage(locale, petName) {
+  if (normLocale(locale) === "en") {
+    return {title: petName || "a pet", body: "A task was assigned to you"};
+  }
+  return {title: petName || "zwierzę", body: "Przypisano Ci zadanie"};
 }
 
 // ── Pet sharing ──────────────────────────────────────────────────────────────
@@ -217,9 +307,15 @@ function invitesSentBy(inviters, email) {
 module.exports = {
   newlyInvited,
   eventRecipients,
+  assignmentRecipient,
+  keepsAssignee,
+  ownerEmailsMap,
+  sameEmails,
+  announcedAsAssigned,
   normLocale,
   inviteMessage,
   eventMessage,
+  assignedMessage,
   inviteDecision,
   ownersChanged,
   sameMembers,

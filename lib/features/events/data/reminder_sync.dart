@@ -6,6 +6,7 @@ import '../../../core/providers/auth_provider.dart';
 import '../../../core/services/notification_service.dart';
 import '../../pets/data/pet_repository.dart';
 import '../../pets/domain/pet_model.dart';
+import '../domain/assignment.dart';
 import '../domain/event_model.dart';
 import 'event_repository.dart';
 
@@ -61,9 +62,13 @@ int reminderIdFor(String eventId) => eventId.hashCode & 0x7FFFFFFF;
 /// - fixed-series templates: the next occurrence whose reminder is still ahead
 ///   (skipping exceptions and completed dates).
 ///
+/// Events assigned to another co-owner are skipped – only the person
+/// responsible ([PetEvent.assigneeId]) is reminded.
+///
 /// Only the [limit] nearest reminders are returned (iOS caps pending
 /// notifications at 64); later ones get scheduled by a future sync.
 List<ReminderSpec> computeReminders({
+  required String uid,
   required List<PetEvent> events,
   required List<PetEvent> templates,
   required List<Pet> pets,
@@ -71,6 +76,7 @@ List<ReminderSpec> computeReminders({
   int limit = 50,
 }) {
   final petNames = {for (final p in pets) p.id: p.name};
+  final mine = assignedTo(uid, pets);
   final timeFormat = DateFormat.Hm();
 
   ReminderSpec spec(PetEvent e, DateTime occurrence, DateTime at,
@@ -90,14 +96,16 @@ List<ReminderSpec> computeReminders({
   final result = <ReminderSpec>[];
 
   for (final e in events) {
-    if (e.isTemplate || e.isDone || e.reminderMinutes == null) continue;
+    if (e.isTemplate || e.isDone || e.reminderMinutes == null || !mine(e)) {
+      continue;
+    }
     final at = e.dateTime.subtract(Duration(minutes: e.reminderMinutes!));
     if (at.isAfter(now)) result.add(spec(e, e.dateTime, at));
   }
 
   for (final t in templates) {
     final rec = t.recurrence;
-    if (rec == null || t.reminderMinutes == null) continue;
+    if (rec == null || t.reminderMinutes == null || !mine(t)) continue;
     final lead = Duration(minutes: t.reminderMinutes!);
     // The first occurrence whose reminder moment (occurrence - lead) is after now.
     final next = rec.nextOccurrenceFrom(
@@ -218,24 +226,29 @@ final reminderSyncProvider = Provider<void>((ref) {
   final sync = ref.watch(reminderSyncServiceProvider);
   final auth = ref.watch(authUserProvider);
   if (auth.isLoading) return;
-  if (auth.valueOrNull == null) {
+  final uid = auth.valueOrNull?.uid;
+  if (uid == null) {
     sync.clear();
     return;
   }
 
   final templates = ref.watch(eventTemplatesStreamProvider);
   final events = ref.watch(recentVisibleEventsProvider);
+  final pets = ref.watch(petsStreamProvider);
   // Wait for fresh, successful data. Syncing against an empty "still loading"
   // list would cancel every reminder; and after an account switch the
   // providers are loading/erroring while still carrying the PREVIOUS user's
   // data (hasValue == true), which must not be scheduled for the new user.
+  // The pets decide who is reminded (an assignee who left counts as
+  // everyone) – without them such an event would be nobody's.
   bool ready(AsyncValue<Object?> v) => v.hasValue && !v.isLoading && !v.hasError;
-  if (!ready(templates) || !ready(events)) return;
+  if (!ready(templates) || !ready(events) || !ready(pets)) return;
 
   sync.apply(computeReminders(
+    uid: uid,
     events: events.value!,
     templates: templates.value!,
-    pets: ref.watch(petsStreamProvider).valueOrNull ?? const [],
+    pets: pets.value!,
     now: DateTime.now(),
   ));
 });

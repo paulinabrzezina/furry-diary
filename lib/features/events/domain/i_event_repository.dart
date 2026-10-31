@@ -28,6 +28,9 @@ abstract class IEventRepository {
     RecurrenceConfig? recurrence,
     String? product,
     String? disease,
+    /// Co-owner responsible for the event (only they get the reminder);
+    /// null = everyone.
+    String? assigneeId,
   });
 
   /// [original] – the event as the form loaded it; only fields changed

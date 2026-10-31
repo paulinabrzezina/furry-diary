@@ -10,6 +10,7 @@ import '../../../core/providers/locale_provider.dart';
 import '../../../core/services/error_reporter.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../events/data/event_repository.dart';
+import '../../events/domain/assignment.dart';
 import '../../events/domain/event_model.dart';
 import '../../pets/data/pet_repository.dart';
 import '../../pets/domain/pet_model.dart';
@@ -35,6 +36,7 @@ class CalendarEntry {
     required this.title,
     required this.notes,
     required this.start,
+    this.exclusive = false,
   });
 
   /// Identifies the event across devices: the event id, plus the occurrence
@@ -46,6 +48,11 @@ class CalendarEntry {
   final String notes;
   final DateTime start;
 
+  /// Assigned to this user alone – no other owner wants the entry, so in a
+  /// shared calendar another owner's copy is removed instead of standing in
+  /// for ours.
+  final bool exclusive;
+
   DateTime get end => start.add(calendarEventDuration);
 
   @override
@@ -54,10 +61,11 @@ class CalendarEntry {
       other.key == key &&
       other.title == title &&
       other.notes == notes &&
-      other.start == start;
+      other.start == start &&
+      other.exclusive == exclusive;
 
   @override
-  int get hashCode => Object.hash(key, title, notes, start);
+  int get hashCode => Object.hash(key, title, notes, start, exclusive);
 }
 
 /// The last line of a calendar event's description, tying it to an app event
@@ -129,7 +137,11 @@ DateTime calendarWindowStart(DateTime now) =>
 ///   they still happened then),
 /// - occurrences of series templates up to [calendarSeriesHorizon], without
 ///   skipped ones.
+///
+/// Events assigned to another co-owner ([PetEvent.assigneeId]) go only to
+/// that person's calendar.
 List<CalendarEntry> computeCalendarEntries({
+  required String uid,
   required List<PetEvent> events,
   required List<PetEvent> templates,
   required List<Pet> pets,
@@ -137,6 +149,12 @@ List<CalendarEntry> computeCalendarEntries({
   required String productLabel,
 }) {
   final petNames = {for (final p in pets) p.id: p.name};
+  final petsById = {for (final p in pets) p.id: p};
+  final mine = assignedTo(uid, pets);
+  bool onlyMine(PetEvent e) {
+    final pet = petsById[e.petId];
+    return pet != null && effectiveAssignee(pet, e.assigneeId) == uid;
+  }
   final from = calendarWindowStart(now);
   final to = from.add(calendarHorizon);
 
@@ -152,12 +170,14 @@ List<CalendarEntry> computeCalendarEntries({
       title: petName != null ? '🐾 $petName – ${e.title}' : '🐾 ${e.title}',
       notes: notes,
       start: start,
+      exclusive: onlyMine(e),
     );
   }
 
   final result = <CalendarEntry>[
     for (final e in events)
       if (!e.isTemplate &&
+          mine(e) &&
           !e.dateTime.isBefore(from) &&
           !e.dateTime.isAfter(to))
         entry(e, e.id, e.dateTime),
@@ -165,7 +185,7 @@ List<CalendarEntry> computeCalendarEntries({
 
   for (final t in templates) {
     final rec = t.recurrence;
-    if (rec == null) continue;
+    if (rec == null || !mine(t)) continue;
     final dates = rec.generateOccurrencesForRange(
       templateDateTime: t.dateTime,
       from: from,
@@ -185,7 +205,8 @@ List<CalendarEntry> computeCalendarEntries({
 /// up the existing events instead of adding them again.
 ///
 /// Only events of the window ([calendarWindowStart] onwards) are touched, and
-/// never another user's copies. See [CalendarMarker] for duplicates.
+/// another user's copies only of an entry assigned to us alone
+/// ([CalendarEntry.exclusive]). See [CalendarMarker] for duplicates.
 Future<void> reconcileCalendar({
   required CalendarGateway gateway,
   required String calendarId,
@@ -215,9 +236,25 @@ Future<void> reconcileCalendar({
     }
   }
 
-  for (final MapEntry(key: key, value: list) in copies.entries) {
-    list.sort((a, b) => a.$2.compareTo(b.$2));
+  // Keys that keep a copy – the rest of the wanted entries get created.
+  final kept = <String>{};
+  for (final MapEntry(key: key, value: all) in copies.entries) {
+    all.sort((a, b) => a.$2.compareTo(b.$2));
     final entry = wanted[key];
+    // An entry assigned to us alone: nobody else wants it, so other owners'
+    // copies are removed – their devices are deleting them anyway, and one
+    // whose device no longer syncs (app removed, an older version) would
+    // otherwise stay as a duplicate for good. Deferring to such a copy could
+    // leave the shared calendar without the event, so only ours count.
+    final exclusive = entry != null && entry.exclusive;
+    final list =
+        exclusive ? [for (final c in all) if (c.$2.owner == owner) c] : all;
+    if (exclusive) {
+      for (final (event, marker) in all) {
+        if (marker.owner == owner) continue;
+        await attempt('delete', () => gateway.delete(calendarId, event.id!));
+      }
+    }
     for (final (i, (event, marker)) in list.indexed) {
       // Not wanted any more (deleted, moved, pet left), or a duplicate of
       // the copy everybody keeps – remove it if it is ours.
@@ -225,7 +262,8 @@ Future<void> reconcileCalendar({
         await attempt('delete', () => gateway.delete(calendarId, event.id!));
       }
     }
-    if (entry == null) continue;
+    if (entry == null || list.isEmpty) continue;
+    kept.add(key);
     final (winner, marker) = list.first;
     // Another user's copy is kept – their device keeps it up to date.
     if (marker.owner != owner) continue;
@@ -251,7 +289,7 @@ Future<void> reconcileCalendar({
   }
 
   for (final entry in entries) {
-    if (copies.containsKey(entry.key)) continue;
+    if (kept.contains(entry.key)) continue;
     final marker = CalendarMarker(key: entry.key, owner: owner, tag: newTag());
     await attempt(
       'create',
@@ -469,6 +507,7 @@ final calendarSyncProvider = Provider<void>((ref) {
   ref.read(calendarSyncServiceProvider).apply(
         settings,
         computeCalendarEntries(
+          uid: uid!,
           events: events.value!,
           templates: templates.value!,
           pets: pets.value!,

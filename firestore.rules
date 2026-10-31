@@ -94,7 +94,19 @@ service cloud.firestore {
           (request.resource.data.petId != null &&
             ownsPet(request.resource.data.petId) &&
             request.resource.data.viewerIds.hasOnly(petOwners(request.resource.data.petId)))
-        );
+        )
+        && validAssignee(request.resource.data)
+        && request.resource.data.get('assignedBy', request.auth.uid) ==
+             request.auth.uid;
+
+      // The person responsible for the event (only they get its reminder and
+      // the assignment push): none, or one of the pet's owners. A personal
+      // event has none.
+      function validAssignee(data) {
+        return data.get('assigneeId', null) == null
+          || (data.get('petId', null) != null
+            && data.assigneeId in petOwners(data.petId));
+      }
 
       // Aktualizacja: autoryzacja do edycji istniejącego wydarzenia; userId
       // niezmienny; stan docelowy spójny i autoryzowany (petId można zmienić,
@@ -118,7 +130,19 @@ service cloud.firestore {
           (resource.data.petId != null &&
             !request.resource.data.diff(resource.data).affectedKeys()
               .hasAny(['petId', 'viewerIds']))
-        );
+        )
+        // The assignee is checked only when it (or the pet) changes: an
+        // assignee who has since left the pet must not block ticking the
+        // event off. assignedBy (who assigned it – no push to oneself) is
+        // the caller whenever it or the assignee changes: a stale one left
+        // in place could otherwise silence the assignee's push.
+        && (!request.resource.data.diff(resource.data).affectedKeys()
+              .hasAny(['assigneeId', 'petId'])
+            || validAssignee(request.resource.data))
+        && (!request.resource.data.diff(resource.data).affectedKeys()
+              .hasAny(['assigneeId', 'assignedBy'])
+            || request.resource.data.get('assignedBy', null) ==
+                 request.auth.uid);
 
       // Usuwanie: viewerIds (pozwala usunąć też osierocone wydarzenie po
       // usuniętym zwierzaku) LUB właściciel zwierzaka.
@@ -132,6 +156,7 @@ service cloud.firestore {
     // autoryzacja przez jego ownerIds (czyta i edytuje każdy współwłaściciel).
     match /weights/{weightId} {
       allow read, write: if isAdmin();
+
 
       allow read: if request.auth != null && ownsPet(resource.data.petId);
 
@@ -247,6 +272,14 @@ service cloud.firestore {
       // Usuwać może zalogowany użytkownik będący w ownerIds
       allow delete: if request.auth != null &&
         request.auth.uid in resource.data.ownerIds;
+
+      // Owners' e-mails (private/owners), written by the onPetOwnersChanged
+      // function only. Unlike the pet itself, pending invitees can't read
+      // them – they haven't joined yet.
+      match /private/{docId} {
+        allow read: if request.auth != null && request.auth.uid in
+          get(/databases/$(database)/documents/pets/$(petId)).data.ownerIds;
+      }
     }
 
     // Globalna baza preparatów — wszyscy zalogowani czytają, tylko admin pisze

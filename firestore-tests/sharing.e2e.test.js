@@ -41,6 +41,16 @@ async function verifyEmail(uid) {
   assert.equal(res.status, 200, await res.text());
 }
 
+/** Deletes a document bypassing the rules (emulator REST, owner token). */
+async function adminDelete(path) {
+  const res = await fetch("http://127.0.0.1:8080/v1/projects/" +
+      `${PROJECT}/databases/(default)/documents/${path}`, {
+    method: "DELETE",
+    headers: {"Authorization": "Bearer owner"},
+  });
+  assert.equal(res.status, 200, await res.text());
+}
+
 /** A signed-in client: its own app instance, like a separate phone. */
 async function client(name, email, {verified = true} = {}) {
   const app = initializeApp({projectId: PROJECT, apiKey: "fake-key"}, name);
@@ -61,11 +71,17 @@ async function client(name, email, {verified = true} = {}) {
   await setDoc(doc(db, "users", uid), {email, role: "user"});
   return {app, auth, db, uid, email,
     invite: (petId, mail) =>
-      httpsCallable(fns, "invitePetCoOwner")({petId, email: mail})};
+      httpsCallable(fns, "invitePetCoOwner")({petId, email: mail}),
+    refreshOwnerEmails: (petId) =>
+      httpsCallable(fns, "refreshPetOwnerEmails")({petId})};
 }
 
-/** Polls until [check] returns truthy (server triggers are asynchronous). */
-async function eventually(check, what, timeoutMs = 15000) {
+/**
+ * Polls until [check] returns truthy (server triggers are asynchronous).
+ * Generous timeout: the emulator delivers triggers with a delay that grows
+ * with the backlog left by earlier test files (12+ s seen for one trigger).
+ */
+async function eventually(check, what, timeoutMs = 45000) {
   const end = Date.now() + timeoutMs;
   let last;
   while (Date.now() < end) {
@@ -218,6 +234,14 @@ describe("pet sharing end-to-end (emulators)", {skip: !enabled &&
         assert.deepEqual(templates.docs.map((d) => d.id), ["fixed"]);
       });
 
+  test("inviting an existing co-owner again sends no invite", async () => {
+    const r = await alice.invite(petId, bob.email);
+    // Same answer as a real invite – doesn't reveal that bob has the pet.
+    assert.deepEqual(r.data, {ok: true});
+    const pet = (await getDoc(doc(alice.db, "pets", petId))).data();
+    assert.deepEqual(pet.invitedIds, []);
+  });
+
   test("co-owner's new event is visible to the other owner", async () => {
     const pet = (await getDoc(doc(bob.db, "pets", petId))).data();
     await setDoc(doc(bob.db, "events", "byBob"), {
@@ -254,6 +278,39 @@ describe("pet sharing end-to-end (emulators)", {skip: !enabled &&
         ["afterDone", "afterDone-2", "byBob", "fixed", "single"]);
     const fixed = (await getDoc(doc(alice.db, "events", "fixed"))).data();
     assert.deepEqual(fixed.recurrenceCompletions, ["2026-01-01"]);
+  });
+
+  test("the server names the owners (pets/{id}/private/owners)",
+      async () => {
+        await eventually(async () => {
+          const owners = await getDoc(
+              doc(bob.db, "pets", petId, "private", "owners"));
+          const emails = owners.exists() ? owners.data().emails : {};
+          return emails[alice.uid] === alice.email &&
+            emails[bob.uid] === bob.email;
+        }, "e-mails of both owners");
+      });
+
+  test("an owner can have the e-mails re-read, a stranger can't",
+      async () => {
+        // A pet shared before the e-mails existed: the app asks for them.
+        await adminDelete(`pets/${petId}/private/owners`);
+        await bob.refreshOwnerEmails(petId);
+        const owners =
+          await getDoc(doc(bob.db, "pets", petId, "private", "owners"));
+        assert.equal(owners.data().emails[alice.uid], alice.email);
+        await assert.rejects(mallory.refreshOwnerEmails(petId),
+            (e) => e.code === "functions/permission-denied");
+      });
+
+  test("an event can be assigned to a co-owner", async () => {
+    // EventRepository.updateEvent with a new responsible person
+    await updateDoc(doc(alice.db, "events", "afterDone-2"),
+        {assigneeId: bob.uid, assignedBy: alice.uid});
+    const ev = (await getDoc(doc(bob.db, "events", "afterDone-2"))).data();
+    assert.equal(ev.assigneeId, bob.uid);
+    await denied(updateDoc(doc(alice.db, "events", "afterDone-2"),
+        {assigneeId: mallory.uid, assignedBy: alice.uid}));
   });
 
   test("co-owner sees and adds weights", async () => {
@@ -295,5 +352,16 @@ describe("pet sharing end-to-end (emulators)", {skip: !enabled &&
     assert.equal((await myEvents(alice)).size, 5);
     // bob's own event stays with the pet and editable by alice
     await updateDoc(doc(alice.db, "events", "byBob"), {isDone: true});
+  });
+
+  test("after leaving, bob's assignments go back to everyone", async () => {
+    await eventually(async () => {
+      const ev = (await getDoc(doc(alice.db, "events", "afterDone-2"))).data();
+      return ev.assigneeId === null;
+    }, "assigneeId cleared");
+    // no longer shared – the owners' e-mails are removed
+    await eventually(async () => !(await getDoc(
+        doc(alice.db, "pets", petId, "private", "owners"))).exists(),
+    "owners' e-mails removed");
   });
 });

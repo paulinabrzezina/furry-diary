@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/providers/auth_provider.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/services/error_reporter.dart';
 import '../../../core/utils/network_error.dart';
@@ -17,6 +18,8 @@ import '../data/event_providers.dart';
 import '../data/event_repository.dart';
 import '../domain/event_model.dart';
 import '../domain/recurrence_config.dart';
+import '../../pets/data/pet_providers.dart';
+import 'assignee_label.dart';
 
 class EventDetailScreen extends ConsumerStatefulWidget {
   const EventDetailScreen({
@@ -497,6 +500,23 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
                             icon: Icon(Icons.repeat, size: 18, color: Theme.of(context).colorScheme.secondary),
                             child: Text(
                               e.recurrence!.describe(l10n),
+                              style: Theme.of(context).textTheme.bodyMedium,
+                            ),
+                          ),
+
+                        // Assignee (shared pets only)
+                        if (pet != null && pet.ownerIds.length > 1)
+                          _DetailRow(
+                            icon: Icon(Icons.person_outline, size: 18, color: Theme.of(context).colorScheme.secondary),
+                            child: Text(
+                              l10n.eventAssignedTo(assigneeLabel(
+                                l10n,
+                                pet,
+                                e.assigneeId,
+                                ref.watch(petOwnerEmailsProvider(pet.id)).valueOrNull ??
+                                    const {},
+                                ref.watch(authUserProvider).valueOrNull?.uid,
+                              )),
                               style: Theme.of(context).textTheme.bodyMedium,
                             ),
                           ),

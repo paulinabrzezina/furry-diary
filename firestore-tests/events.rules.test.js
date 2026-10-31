@@ -204,6 +204,68 @@ describe("reguły /events i /weights – walidacja pól", () => {
     await assertSucceeds(deleteDoc(doc(db("bob"), "events/e1")));
   });
 
+  // ── responsible person (assigneeId) ───────────────────────────────────────
+  test("assignee: a co-owner or none is OK, a non-owner is rejected",
+      async () => {
+        await seed("pets/p1", petShared);
+        const shared = {viewerIds: ["alice", "bob"]};
+        await assertSucceeds(setDoc(doc(db("alice"), "events/e1"),
+            eventDoc({...shared, assigneeId: "bob"})));
+        await assertSucceeds(setDoc(doc(db("alice"), "events/e2"),
+            eventDoc({...shared, assigneeId: null})));
+        await assertFails(setDoc(doc(db("alice"), "events/e3"),
+            eventDoc({...shared, assigneeId: "mallory"})));
+      });
+
+  test("assignee: assignedBy on create is the caller", async () => {
+    await seed("pets/p1", petShared);
+    const shared = {viewerIds: ["alice", "bob"], assigneeId: "bob"};
+    await assertSucceeds(setDoc(doc(db("alice"), "events/e1"),
+        eventDoc({...shared, assignedBy: "alice"})));
+    // bob "assigning it to himself" would silence his push
+    await assertFails(setDoc(doc(db("alice"), "events/e2"),
+        eventDoc({...shared, assignedBy: "bob"})));
+  });
+
+  test("assignee: a personal event can't have one", async () => {
+    await assertFails(setDoc(doc(db("alice"), "events/e1"),
+        eventDoc({petId: null, assigneeId: "alice"})));
+  });
+
+  test("assignee: reassigning needs an owner and assignedBy = caller",
+      async () => {
+        await seed("pets/p1", petShared);
+        await seed("events/e1", eventDoc({viewerIds: ["alice", "bob"]}));
+        await assertFails(updateDoc(doc(db("alice"), "events/e1"),
+            {assigneeId: "mallory", assignedBy: "alice"}));
+        await assertFails(updateDoc(doc(db("alice"), "events/e1"),
+            {assigneeId: "bob", assignedBy: "bob"}));
+        await assertSucceeds(updateDoc(doc(db("alice"), "events/e1"),
+            {assigneeId: "bob", assignedBy: "alice"}));
+      });
+
+  test("assignee: a change without rewriting assignedBy is rejected",
+      async () => {
+        // A stale assignedBy = bob (his earlier self-assignment) would
+        // silence his "assigned to you" push.
+        await seed("pets/p1", petShared);
+        await seed("events/e1", eventDoc({viewerIds: ["alice", "bob"],
+          assigneeId: null, assignedBy: "bob"}));
+        await assertFails(updateDoc(doc(db("alice"), "events/e1"),
+            {assigneeId: "bob"}));
+        await assertSucceeds(updateDoc(doc(db("alice"), "events/e1"),
+            {assigneeId: "bob", assignedBy: "alice"}));
+      });
+
+  test("assignee who left the pet doesn't block ticking the event off",
+      async () => {
+        await seed("pets/p1", petSolo); // bob has left
+        await seed("events/e1",
+            eventDoc({viewerIds: ["alice", "bob"], assigneeId: "bob"}));
+        await assertSucceeds(
+          updateDoc(doc(db("alice"), "events/e1"), {isDone: true}));
+      });
+
   // ── wagi ──────────────────────────────────────────────────────────────────
   test("waga: właściciel tworzy (userId=self), obcy i fałszywy autor odrzuceni",
       async () => {

@@ -62,6 +62,13 @@ Future<void> _callInviteFunction(String petId, String email) async {
   }
 }
 
+/// The `refreshPetOwnerEmails` callable: re-reads a shared pet's owners'
+/// e-mails on the server (pets shared before they existed, changed e-mails).
+Future<void> _callRefreshOwnerEmails(String petId) =>
+    FirebaseFunctions.instanceFor(region: AppConstants.functionsRegion)
+        .httpsCallable('refreshPetOwnerEmails')
+        .call<void>({'petId': petId});
+
 class PetRepository implements IPetRepository {
   PetRepository({
     FirebaseFirestore? firestore,
@@ -113,6 +120,21 @@ class PetRepository implements IPetRepository {
       .doc(petId)
       .snapshots()
       .map((doc) => doc.exists ? Pet.fromFirestore(doc) : null);
+
+  @override
+  Stream<Map<String, String>> watchOwnerEmails(String petId) => _collection
+      .doc(petId)
+      .collection('private')
+      .doc('owners')
+      .snapshots()
+      .map((doc) =>
+          (doc.data()?['emails'] as Map<String, dynamic>?)
+              ?.map((k, v) => MapEntry(k, v.toString())) ??
+          const <String, String>{});
+
+  @override
+  Future<void> refreshOwnerEmails(String petId) =>
+      _callRefreshOwnerEmails(petId);
 
   @override
   Future<Pet> addPet({

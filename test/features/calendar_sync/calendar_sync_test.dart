@@ -130,6 +130,7 @@ void main() {
     String? product,
     String? notes,
     String? petId = 'pet-1',
+    String? assigneeId,
   }) =>
       PetEvent(
         id: id,
@@ -140,11 +141,13 @@ void main() {
         dateTime: at ?? DateTime(2026, 11, 10, 17),
         product: product,
         notes: notes,
+        assigneeId: assigneeId,
       );
 
   List<CalendarEntry> entries(List<PetEvent> events,
-          {List<PetEvent> templates = const []}) =>
+          {List<PetEvent> templates = const [], String uid = ala}) =>
       computeCalendarEntries(
+        uid: uid,
         events: events,
         templates: templates,
         pets: [burek],
@@ -168,6 +171,25 @@ void main() {
   // ── computeCalendarEntries ─────────────────────────────────────────────────
 
   group('computeCalendarEntries', () {
+    test('an assigned event goes only to the assignee\'s calendar', () {
+      const daily = RecurrenceConfig(
+          type: RecurrenceType.fixed, interval: 1, unit: RecurrenceUnit.days);
+      final events = [
+        event('all'),
+        event('bobs', assigneeId: bob),
+      ];
+      final templates = [
+        event('series', at: DateTime(2026, 11, 2, 18), assigneeId: bob)
+            .copyWith(isTemplate: true, recurrence: daily),
+      ];
+      Set<String> keysFor(String uid) => entries(events,
+              templates: templates, uid: uid)
+          .map((e) => e.key.split('@').first)
+          .toSet();
+      expect(keysFor(ala), {'all'});
+      expect(keysFor(bob), {'all', 'bobs', 'series'});
+    });
+
     test('builds title and notes, and includes a co-owner\'s event', () {
       final result = entries([
         event('e1',
@@ -387,6 +409,52 @@ void main() {
       expect(await survivor(bobFirst: false), expected.first);
     });
 
+    test('reassigning keeps the event in a shared calendar, either order',
+        () async {
+      for (final bobFirst in [true, false]) {
+        final shared = FakeCalendar();
+        // For everyone: Ala's phone adds it, Bob's sees her copy and adds none.
+        final forAll = [event('e1')];
+        await sync(shared, ala, entries(forAll));
+        await sync(shared, bob, entries(forAll, uid: bob));
+        expect(shared.markers.single.owner, calendarOwnerFor(ala));
+
+        // Ala assigns it to Bob: her phone no longer wants it, his must not
+        // defer to her copy that is about to go.
+        final toBob = [event('e1', assigneeId: bob)];
+        for (final uid in bobFirst ? [bob, ala] : [ala, bob]) {
+          await sync(shared, uid, entries(toBob, uid: uid));
+        }
+        expect(shared.markers.single.owner, calendarOwnerFor(bob),
+            reason: 'bobFirst: $bobFirst');
+
+        // Stable.
+        shared.saves = shared.deletes = 0;
+        await sync(shared, ala, entries(toBob));
+        await sync(shared, bob, entries(toBob, uid: bob));
+        expect([shared.saves, shared.deletes], [0, 0]);
+      }
+    });
+
+    test('an event assigned to me replaces a co-owner\'s copy that nobody '
+        'cleans up', () async {
+      final shared = FakeCalendar();
+      final forAll = [event('e1')];
+      await sync(shared, ala, entries(forAll));
+      expect(shared.markers.single.owner, calendarOwnerFor(ala));
+
+      // Assigned to Bob, but Ala's phone never syncs again (app removed):
+      // Bob's must not leave her copy next to his for good.
+      final toBob = [event('e1', assigneeId: bob)];
+      await sync(shared, bob, entries(toBob, uid: bob));
+      expect(shared.markers.single.owner, calendarOwnerFor(bob));
+
+      // Stable.
+      shared.saves = shared.deletes = 0;
+      await sync(shared, bob, entries(toBob, uid: bob));
+      expect([shared.saves, shared.deletes], [0, 0]);
+    });
+
     test('the copy kept in a shared calendar is updated by its writer',
         () async {
       final alaPhone = FakeCalendar();
@@ -428,6 +496,7 @@ void main() {
     final soon = DateTime.now().add(const Duration(days: 3));
     List<CalendarEntry> entries(List<PetEvent> events) =>
         computeCalendarEntries(
+          uid: ala,
           events: events,
           templates: const [],
           pets: [burek],

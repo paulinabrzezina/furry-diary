@@ -7,6 +7,7 @@ import '../../../core/constants/app_constants.dart';
 import '../../../core/providers/auth_provider.dart';
 import '../../../core/services/error_reporter.dart';
 import '../../../core/services/notification_service.dart';
+import '../domain/assignment.dart';
 import '../domain/event_model.dart';
 import '../domain/event_type.dart';
 import '../domain/i_event_repository.dart';
@@ -183,17 +184,41 @@ class EventRepository implements IEventRepository {
   CollectionReference<Map<String, dynamic>> get _petsCollection =>
       _firestore.collection(AppConstants.petsCollection);
 
-  /// Computes viewerIds for a new/updated event:
-  /// for a pet event = the pet's ownerIds (all co-owners),
+  /// Computes viewerIds and the assignee for a new/updated event.
+  /// viewerIds: for a pet event = the pet's ownerIds (all co-owners),
   /// for a personal one (no petId) = just the creator. The creator is always included.
-  Future<List<String>> _viewerIdsFor(String? petId) async {
-    if (petId == null) return [_userId];
-    final doc = await _petsCollection.doc(petId).get();
-    final ownerIds =
-        (doc.data()?['ownerIds'] as List<dynamic>?)?.cast<String>() ?? const [];
-    if (ownerIds.isEmpty) return [_userId];
-    return ownerIds.contains(_userId) ? ownerIds : [...ownerIds, _userId];
+  /// assigneeId: as it counts ([effectiveAssigneeAmong]) – one who has left
+  /// the pet (or an event moved to another pet) falls back to everyone, which
+  /// the rules require anyway, and so does one of a single-owner pet (a later
+  /// co-owner would silently never be reminded).
+  /// [ownersOf]: reads the pet's owners (default [_ownersOf]) – a save passes
+  /// a caching one so the pet doc is read once.
+  Future<({List<String> viewerIds, String? assigneeId})> _audienceFor(
+      String? petId, String? assigneeId,
+      {Future<List<String>> Function(String petId)? ownersOf}) async {
+    if (petId == null) return (viewerIds: [_userId], assigneeId: null);
+    final ownerIds = await (ownersOf ?? _ownersOf)(petId);
+    return (
+      viewerIds: ownerIds.isEmpty
+          ? [_userId]
+          : ownerIds.contains(_userId)
+              ? ownerIds
+              : [...ownerIds, _userId],
+      assigneeId: effectiveAssigneeAmong(ownerIds, assigneeId),
+    );
   }
+
+  /// The pet's current owners (empty if it doesn't exist).
+  Future<List<String>> _ownersOf(String petId) async {
+    final doc = await _petsCollection.doc(petId).get();
+    return (doc.data()?['ownerIds'] as List<dynamic>?)?.cast<String>() ??
+        const [];
+  }
+
+  /// Whether the current user gets the reminder of an event with the
+  /// [_audienceFor] assignee.
+  bool _remindsMe(String? assigneeId) =>
+      assigneeId == null || assigneeId == _userId;
 
   /// Window of recent visible events – feeds the home screen and suggestions.
   /// Limited to the last [window] (90 days by default) plus the future, so as
@@ -264,14 +289,19 @@ class EventRepository implements IEventRepository {
     RecurrenceConfig? recurrence,
     String? product,
     String? disease,
+    String? assigneeId,
     // Preset document id – markAsDone links the next occurrence before creating it.
     String? id,
+    // markAsDone: the next occurrence keeps the assignee, nobody assigned it.
+    bool inheritedAssignee = false,
   }) async {
     id ??= _uuid.v4();
 
     // For a fixed series: save as a template (isTemplate=true), don't create copies.
     final isTemplate =
         recurrence != null && recurrence.type == RecurrenceType.fixed;
+    final audience = await _audienceFor(petId, assigneeId);
+    final remindsMe = _remindsMe(audience.assigneeId);
 
     int? notificationId;
     if (isTemplate) {
@@ -286,6 +316,7 @@ class EventRepository implements IEventRepository {
           title: title,
           dateTime: firstOccurrence,
           reminderMinutes: reminderMinutes,
+          askPermission: remindsMe,
         );
       }
     } else {
@@ -294,6 +325,7 @@ class EventRepository implements IEventRepository {
         title: title,
         dateTime: dateTime,
         reminderMinutes: reminderMinutes,
+        askPermission: remindsMe,
       );
     }
 
@@ -311,10 +343,17 @@ class EventRepository implements IEventRepository {
       product: product,
       disease: disease,
       isTemplate: isTemplate,
-      viewerIds: await _viewerIdsFor(petId),
+      viewerIds: audience.viewerIds,
+      assigneeId: audience.assigneeId,
     );
 
-    await _collection.doc(id).set(event.toFirestore());
+    await _collection.doc(id).set({
+      ...event.toFirestore(),
+      // Someone picked the assignee – onEventCreated tells them "a task was
+      // assigned to you". The next occurrence of an after-done series only
+      // inherits it (no assignedBy) and is announced as a new event.
+      if (event.assigneeId != null && !inheritedAssignee) 'assignedBy': _userId,
+    });
     return event;
   }
 
@@ -326,6 +365,10 @@ class EventRepository implements IEventRepository {
     var updated = event.copyWith(isTemplate: shouldBeTemplate);
     final leavesSeries = event.isTemplate && !shouldBeTemplate;
     final becomesSeries = !event.isTemplate && shouldBeTemplate;
+    // The pet doc is read once per save, for the event and its history.
+    final owners = <String, Future<List<String>>>{};
+    Future<List<String>> ownersOf(String petId) =>
+        owners.putIfAbsent(petId, () => _ownersOf(petId));
 
     // The stored document, not the form's copy: a co-owner may have ticked
     // doses (or the event itself) since the form loaded it.
@@ -346,7 +389,7 @@ class EventRepository implements IEventRepository {
       // series, so they stay as done one-off events (history). The event
       // itself moves past the last done dose unless the user picked a date.
       if (stored != null) {
-        history = await _doneOccurrencesOf(stored, updated);
+        history = await _doneOccurrencesOf(stored, updated, ownersOf);
         if (updated.dateTime == stored.dateTime) {
           final pending = _firstPendingOccurrence(stored);
           if (pending != null) updated = updated.copyWith(dateTime: pending);
@@ -386,7 +429,7 @@ class EventRepository implements IEventRepository {
       if (moved || newRule) {
         final reshaped = _reshapedSeries(stored, updated, moved: moved);
         // The doses happened with the old details.
-        history = await _doneOccurrencesOf(stored, stored,
+        history = await _doneOccurrencesOf(stored, stored, ownersOf,
             keys: reshaped.historyKeys);
         seriesRemovals.addAll(reshaped.removals);
         seriesChanges.addAll(reshaped.changes);
@@ -403,6 +446,12 @@ class EventRepository implements IEventRepository {
       await notificationService.cancelNotification(updated.notificationId!);
     }
 
+    // Refresh viewerIds from the pet's current owners (in case the set of
+    // co-owners or the pet assignment changed).
+    final audience = await _audienceFor(updated.petId, updated.assigneeId,
+        ownersOf: ownersOf);
+    final remindsMe = _remindsMe(audience.assigneeId);
+
     int? notificationId;
     if (shouldBeTemplate) {
       final nextDate = updated.recurrence!.nextOccurrenceFrom(
@@ -416,6 +465,7 @@ class EventRepository implements IEventRepository {
           title: updated.title,
           dateTime: nextDate,
           reminderMinutes: updated.reminderMinutes,
+          askPermission: remindsMe,
         );
       }
     } else {
@@ -424,15 +474,14 @@ class EventRepository implements IEventRepository {
         title: updated.title,
         dateTime: updated.dateTime,
         reminderMinutes: updated.reminderMinutes,
+        askPermission: remindsMe,
       );
     }
-
-    // Refresh viewerIds from the pet's current owners (in case the set of
-    // co-owners or the pet assignment changed).
     final data = updated
         .copyWith(
           notificationId: notificationId,
-          viewerIds: await _viewerIdsFor(updated.petId),
+          viewerIds: audience.viewerIds,
+          assigneeId: audience.assigneeId,
         )
         .toFirestore();
 
@@ -450,6 +499,15 @@ class EventRepository implements IEventRepository {
       'viewerIds': data['viewerIds'],
       ...seriesChanges,
     };
+    // Moved to another pet: the stored assignee (maybe set by a co-owner
+    // while the form was open) may not own the new pet, and the rules check
+    // it whenever petId changes – write the one valid for the new pet.
+    if (changes.containsKey('petId')) {
+      changes['assigneeId'] = data['assigneeId'];
+    }
+    // Who (re)assigned it – the onEventAssigned function doesn't notify
+    // someone who assigned the event to themselves. Rules: always the caller.
+    if (changes.containsKey('assigneeId')) changes['assignedBy'] = _userId;
 
     // History and the edit land together (≤450 writes per batch; a long
     // daily series can have hundreds of done doses).
@@ -486,12 +544,15 @@ class EventRepository implements IEventRepository {
   /// Done doses of a fixed series as done one-off events, with the details of
   /// [updated] – kept when the series stops being fixed, moves in time or
   /// gets a rule they no longer fit. [keys]: only these doses (default all).
+  /// [ownersOf]: the save's caching owners read ([_audienceFor]).
   Future<List<PetEvent>> _doneOccurrencesOf(PetEvent template, PetEvent updated,
+      Future<List<String>> Function(String petId) ownersOf,
       {List<String>? keys}) async {
     final rec = template.recurrence;
     keys ??= template.recurrenceCompletions;
     if (rec == null || keys.isEmpty) return const [];
-    final viewerIds = await _viewerIdsFor(updated.petId);
+    final audience = await _audienceFor(updated.petId, updated.assigneeId,
+        ownersOf: ownersOf);
     final result = <PetEvent>[];
     for (final key in keys) {
       final dt = RecurrenceConfig.dateTimeFromKey(key, template.dateTime);
@@ -509,7 +570,8 @@ class EventRepository implements IEventRepository {
         disease: updated.disease,
         isDone: true,
         doneAt: template.recurrenceDoneAt[key] ?? dt,
-        viewerIds: viewerIds,
+        viewerIds: audience.viewerIds,
+        assigneeId: audience.assigneeId,
       ));
     }
     return result;
@@ -640,7 +702,7 @@ class EventRepository implements IEventRepository {
   /// Event fields edited in the event form.
   static const _formFields = [
     'petId', 'title', 'type', 'dateTime', 'notes', 'reminderMinutes',
-    'recurrence', 'product', 'disease',
+    'recurrence', 'product', 'disease', 'assigneeId',
   ];
 
   /// Deep equality of Firestore values (maps and lists compared by content).
@@ -706,11 +768,15 @@ class EventRepository implements IEventRepository {
     // Offline it fails (transactions need the server); the UI says so.
     // The next occurrence is linked through `nextOccurrenceId`, so that
     // un-ticking can remove it and ticking again doesn't add a second one.
+    // The assignee as stored now – a co-owner may have reassigned the event
+    // after this screen got its copy.
+    String? assigneeId = event.assigneeId;
     final nextId = await _firestore.runTransaction<String?>((tx) async {
       final snap = await tx.get(docRef);
       if (!snap.exists) return null;
       final data = snap.data()!;
       if ((data['isDone'] as bool?) ?? false) return null;
+      assigneeId = data['assigneeId'] as String?;
       String? nextId = _uuid.v4();
       final previousNext = data[_nextOccurrenceField] as String?;
       if (previousNext != null) {
@@ -738,6 +804,8 @@ class EventRepository implements IEventRepository {
       recurrence: rec,
       product: event.product,
       disease: event.disease,
+      assigneeId: assigneeId,
+      inheritedAssignee: true,
     );
   }
 
@@ -936,13 +1004,16 @@ class EventRepository implements IEventRepository {
     required String title,
     required DateTime dateTime,
     required int? reminderMinutes,
+    // False when the event is assigned to another co-owner – only they are
+    // reminded, so don't prompt this user for a permission they won't need.
+    bool askPermission = true,
   }) async {
     if (reminderMinutes == null) return null;
     // hashCode of the whole UUID – deterministic, uses all 128 bits.
     // & 0x7FFFFFFF ensures a positive int as required by Android.
     final notificationId = id.hashCode & 0x7FFFFFFF;
     final reminderAt = dateTime.subtract(Duration(minutes: reminderMinutes));
-    if (reminderAt.isAfter(DateTime.now())) {
+    if (askPermission && reminderAt.isAfter(DateTime.now())) {
       // The reminder itself is scheduled by ReminderSync from the Firestore
       // snapshot of this write (on every device of every co-owner). Here we
       // only ask for permission, in context, when the user sets a reminder.

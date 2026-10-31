@@ -201,6 +201,26 @@ describe("pet sharing rules", () => {
         {ownerIds: ["alice", "bob"], invitedIds: []}));
   });
 
+  test("owners' e-mails: owners read them, invitees and strangers don't",
+      async () => {
+        await seed("pets/p1", goodPet({userId: "alice",
+          ownerIds: ["alice", "bob"], invitedIds: ["carol"]}));
+        await seed("pets/p1/private/owners",
+            {emails: {alice: "alice@x.pl", bob: "bob@x.pl"}});
+        await assertSucceeds(getDoc(doc(db("bob"), "pets/p1/private/owners")));
+        // an invitee reads the pet, but not who else owns it
+        await assertFails(getDoc(doc(db("carol"), "pets/p1/private/owners")));
+        await assertFails(
+            getDoc(doc(db("mallory"), "pets/p1/private/owners")));
+      });
+
+  test("owners' e-mails are written by the server only", async () => {
+    await seed("pets/p1", goodPet({userId: "alice",
+      ownerIds: ["alice", "bob"]}));
+    await assertFails(setDoc(doc(db("alice"), "pets/p1/private/owners"),
+        {emails: {alice: "alice@x.pl", bob: "ceo@bank.pl"}}));
+  });
+
   // ── second security review ──────────────────────────────────────────────
   test("an owner may leave, but not kick a co-owner or orphan the pet",
       async () => {

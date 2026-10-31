@@ -3,7 +3,9 @@
  *
  * Send a notification to the other user when:
  *  - a pet is shared with them (they appear in the pet's `invitedIds`),
- *  - an event is added to a shared pet (every co-owner except the author).
+ *  - an event is added to a shared pet (every co-owner except the author,
+ *    or only the co-owner it is assigned to),
+ *  - an edit assigns an event to a co-owner.
  *
  * Device tokens are kept in the `fcmTokens` array on the user document.
  * The Admin SDK bypasses security rules, so the function can read any user's
@@ -22,9 +24,15 @@ const {getStorage} = require("firebase-admin/storage");
 const {
   newlyInvited,
   eventRecipients,
+  assignmentRecipient,
+  keepsAssignee,
+  ownerEmailsMap,
+  sameEmails,
+  announcedAsAssigned,
   normLocale,
   inviteMessage,
   eventMessage,
+  assignedMessage,
   inviteDecision,
   ownersChanged,
   sameMembers,
@@ -222,6 +230,11 @@ exports.invitePetCoOwner = onCall(async (request) => {
  * change (accepted invite, someone left). The client also updates viewerIds
  * itself for immediacy, but that is best-effort (a partial batch, an app
  * killed mid-way); this makes the denormalized field converge on the server.
+ *
+ * Also keeps the owners' e-mails (`pets/{petId}/private/owners`) – best
+ * effort, after the access sync, which it must never break. Pets shared
+ * before the e-mails existed (or with a changed e-mail) are refreshed by the
+ * `refreshPetOwnerEmails` callable the app calls when it shows the assignee.
  */
 exports.onPetOwnersChanged = onDocumentUpdated("pets/{petId}", async (event) => {
   const before = event.data.before.data() || {};
@@ -239,14 +252,78 @@ exports.onPetOwnersChanged = onDocumentUpdated("pets/{petId}", async (event) => 
     const pet = await petRef.get();
     if (!pet.exists) return; // onPetDeleted removes the events
     const owners = pet.get("ownerIds") || [];
-    if (synced && sameMembers(synced, owners)) return;
+    if (synced && sameMembers(synced, owners)) break;
     await syncViewerIds(event.params.petId, owners);
     synced = owners;
+  }
+
+  try {
+    await syncOwnerEmails(petRef, synced);
+  } catch (e) {
+    console.warn(`owner e-mails of ${event.params.petId} not synced`, e);
   }
 });
 
 /**
- * Sets `viewerIds` of all the pet's events to `owners` (where it differs).
+ * Re-reads the owners' e-mails of a pet the caller owns (callable). The app
+ * calls it once per session when it shows a shared pet's assignee: fills in
+ * pets shared before the e-mails existed and picks up a changed e-mail,
+ * without a function run on every pet update.
+ */
+exports.refreshPetOwnerEmails = onCall(async (request) => {
+  const uid = request.auth && request.auth.uid;
+  if (!uid) throw new HttpsError("unauthenticated", "Sign-in required.");
+  const petId = request.data && request.data.petId;
+  if (typeof petId !== "string" || !petId) {
+    throw new HttpsError("invalid-argument", "petId is required.");
+  }
+  const petRef = db.collection("pets").doc(petId);
+  const pet = await petRef.get();
+  const owners = (pet.exists && pet.get("ownerIds")) || [];
+  if (!owners.includes(uid)) {
+    throw new HttpsError("permission-denied", "Not an owner of this pet.");
+  }
+  await syncOwnerEmails(petRef, owners);
+  return {ok: true};
+});
+
+/**
+ * Writes the owners' e-mails (uid → e-mail from Firebase Auth, not the
+ * client-writable `/users.email`) to `pets/{petId}/private/owners` – the app
+ * names co-owners with it (the event's assignee), and clients can't read
+ * other users' profiles. A separate document because the pet itself is
+ * readable by pending invitees too; rules let only owners read this one.
+ * Removed when the pet is no longer shared.
+ * @param {FirebaseFirestore.DocumentReference} petRef the pet
+ * @param {string[]} owners its owners, as just read
+ */
+async function syncOwnerEmails(petRef, owners) {
+  // Auth is called outside the transaction (a retry would repeat it); the
+  // transaction then writes only if the owners are still the same, so an
+  // older invocation finishing last can't overwrite a newer map.
+  const emails = owners.length > 1 ?
+    ownerEmailsMap(owners,
+        (await getAuth().getUsers(owners.map((uid) => ({uid})))).users) :
+    null;
+  const ref = petRef.collection("private").doc("owners");
+  await db.runTransaction(async (tx) => {
+    const now = await tx.get(petRef);
+    if (!now.exists || !sameMembers(now.get("ownerIds") || [], owners)) return;
+    const current = await tx.get(ref);
+    if (emails === null) {
+      if (current.exists) tx.delete(ref);
+    } else if (!sameEmails(current.get("emails"), emails)) {
+      tx.set(ref, {emails});
+    }
+  });
+}
+
+/**
+ * Sets `viewerIds` of all the pet's events to `owners` (where it differs),
+ * and hands events back to everyone when their assignee no longer counts
+ * (`keepsAssignee`): someone who left (nobody would be reminded) or the only
+ * owner left (the app hides the field, and a later co-owner would silently
+ * never be reminded).
  * @param {string} petId the pet
  * @param {string[]} owners its current ownerIds
  */
@@ -256,8 +333,14 @@ async function syncViewerIds(petId, owners) {
   let batch = db.batch();
   let count = 0;
   for (const doc of snap.docs) {
-    if (sameMembers(doc.get("viewerIds") || [], owners)) continue;
-    batch.update(doc.ref, {viewerIds: owners});
+    const update = {};
+    if (!sameMembers(doc.get("viewerIds") || [], owners)) {
+      update.viewerIds = owners;
+    }
+    const assignee = doc.get("assigneeId");
+    if (assignee && !keepsAssignee(assignee, owners)) update.assigneeId = null;
+    if (Object.keys(update).length === 0) continue;
+    batch.update(doc.ref, update);
     if (++count === 450) {
       await batch.commit();
       batch = db.batch();
@@ -288,10 +371,12 @@ exports.onEventCreated = onDocumentCreated("events/{eventId}", async (event) => 
   if (await alreadyHandled(event.id)) return;
 
   const petName = pet.get("name");
+  const assigned = announcedAsAssigned(data, recipients);
 
   await sendToUsers(
     recipients,
-    (locale) => eventMessage(locale, petName),
+    (locale) => assigned ?
+      assignedMessage(locale, petName) : eventMessage(locale, petName),
     {
       type: "event",
       petId: data.petId,
@@ -299,6 +384,39 @@ exports.onEventCreated = onDocumentCreated("events/{eventId}", async (event) => 
     },
   );
 });
+
+/** An edit assigned an event to a co-owner – tell them. */
+exports.onEventAssigned = onDocumentUpdated("events/{eventId}",
+    async (event) => {
+      const before = event.data.before.data() || {};
+      const after = event.data.after.data() || {};
+      // Cheap pre-check before reading the pet (most updates are ticks).
+      if (!after.petId || !after.assigneeId ||
+          before.assigneeId === after.assigneeId) return;
+
+      let pet;
+      try {
+        pet = await db.collection("pets").doc(after.petId).get();
+      } catch (e) {
+        return;
+      }
+      if (!pet.exists) return;
+      const recipient =
+        assignmentRecipient(before, after, pet.get("ownerIds") || []);
+      if (!recipient) return;
+      if (await alreadyHandled(event.id)) return;
+
+      const petName = pet.get("name");
+      await sendToUsers(
+          [recipient],
+          (locale) => assignedMessage(locale, petName),
+          {
+            type: "event",
+            petId: after.petId,
+            eventId: event.params.eventId,
+          },
+      );
+    });
 
 /**
  * Safety net: after a pet is deleted, removes its events and weights.
@@ -363,13 +481,15 @@ async function deleteQuery(query) {
 }
 
 /**
- * Removes a pet's events and weights.
+ * Removes a pet's events, weights and private subcollection (owners' e-mails).
  * @param {string} petId the pet
  */
 async function deletePetData(petId) {
   for (const col of ["events", "weights"]) {
     await deleteQuery(db.collection(col).where("petId", "==", petId));
   }
+  await db.recursiveDelete(
+      db.collection("pets").doc(petId).collection("private"));
 }
 
 /**

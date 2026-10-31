@@ -7,6 +7,13 @@ abstract class IPetRepository {
   Stream<Pet?> watchPet(String petId);
   Stream<List<Pet>> watchPendingInvites();
 
+  /// Owner uid → e-mail of a shared pet ("" if unknown), kept by the server;
+  /// empty until it is known. Readable by the pet's owners only.
+  Stream<Map<String, String>> watchOwnerEmails(String petId);
+
+  /// Asks the server to re-read the owners' e-mails (see [watchOwnerEmails]).
+  Future<void> refreshOwnerEmails(String petId);
+
   Future<Pet> addPet({
     String? id,
     required String name,

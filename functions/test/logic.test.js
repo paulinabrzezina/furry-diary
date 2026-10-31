@@ -3,9 +3,15 @@ const assert = require("node:assert");
 const {
   newlyInvited,
   eventRecipients,
+  assignmentRecipient,
+  keepsAssignee,
+  ownerEmailsMap,
+  sameEmails,
+  announcedAsAssigned,
   normLocale,
   inviteMessage,
   eventMessage,
+  assignedMessage,
   inviteDecision,
   ownersChanged,
   sameMembers,
@@ -239,4 +245,90 @@ test("inviteQuota starts a new window after INVITE_WINDOW_MS", () => {
   assert.deepStrictEqual(r.next,
       {windowStart: 1000 + INVITE_WINDOW_MS, count: 1});
   assert.strictEqual(inviteQuota({}, 5).allowed, true);
+});
+
+// ── Responsible person (assigneeId) ─────────────────────────────────────────
+
+test("eventRecipients: an assigned event notifies only the assignee", () => {
+  const data = {petId: "p", userId: "owner", assigneeId: "friend"};
+  assert.deepStrictEqual(
+      eventRecipients(data, ["owner", "friend", "third"]), ["friend"]);
+});
+
+test("eventRecipients: nobody when the creator assigned it to themselves", () => {
+  const data = {petId: "p", userId: "owner", assigneeId: "owner"};
+  assert.deepStrictEqual(eventRecipients(data, ["owner", "friend"]), []);
+});
+
+test("eventRecipients: an assignee who isn't an owner counts as everyone", () => {
+  const data = {petId: "p", userId: "owner", assigneeId: "stranger"};
+  assert.deepStrictEqual(eventRecipients(data, ["owner", "friend"]), ["friend"]);
+});
+
+test("assignmentRecipient: a new assignee is notified", () => {
+  const before = {petId: "p", assigneeId: null};
+  const after = {petId: "p", assigneeId: "friend", assignedBy: "owner"};
+  assert.strictEqual(
+      assignmentRecipient(before, after, ["owner", "friend"]), "friend");
+});
+
+test("assignmentRecipient: no push for an unchanged, removed or self-assignment", () => {
+  const owners = ["owner", "friend"];
+  const assigned = {petId: "p", assigneeId: "friend", assignedBy: "owner"};
+  assert.strictEqual(assignmentRecipient(assigned, assigned, owners), null);
+  assert.strictEqual(assignmentRecipient(
+      assigned, {petId: "p", assigneeId: null}, owners), null);
+  assert.strictEqual(assignmentRecipient({petId: "p"},
+      {petId: "p", assigneeId: "friend", assignedBy: "friend"}, owners), null);
+});
+
+test("assignmentRecipient: no push for a done event, a non-owner or no pet", () => {
+  const owners = ["owner", "friend"];
+  assert.strictEqual(assignmentRecipient({},
+      {petId: "p", assigneeId: "friend", isDone: true}, owners), null);
+  assert.strictEqual(assignmentRecipient({},
+      {petId: "p", assigneeId: "stranger"}, owners), null);
+  assert.strictEqual(assignmentRecipient({},
+      {assigneeId: "friend"}, owners), null);
+});
+
+test("ownerEmailsMap: lower-case e-mails, \"\" for none or a deleted account",
+    () => {
+      assert.deepStrictEqual(ownerEmailsMap(["a", "b", "c"], [
+        {uid: "a", email: "Ala@X.pl"},
+        {uid: "b"},
+        {uid: "stranger", email: "s@x.pl"},
+      ]), {a: "ala@x.pl", b: "", c: ""});
+    });
+
+test("sameEmails: compares keys and values", () => {
+  assert.strictEqual(sameEmails({a: "a@x", b: ""}, {b: "", a: "a@x"}), true);
+  // a changed e-mail is picked up, not only a changed set of owners
+  assert.strictEqual(sameEmails({a: "a@x"}, {a: "new@x"}), false);
+  assert.strictEqual(sameEmails({a: "a@x"}, {a: "a@x", b: ""}), false);
+  assert.strictEqual(sameEmails(undefined, {a: "a@x"}), false);
+});
+
+test("announcedAsAssigned: only an assignee someone picked", () => {
+  const picked = {assigneeId: "bob", assignedBy: "ala"};
+  assert.strictEqual(announcedAsAssigned(picked, ["bob"]), true);
+  // next occurrence of an after-done series: inherited, no assignedBy
+  assert.strictEqual(announcedAsAssigned({assigneeId: "bob"}, ["bob"]), false);
+  assert.strictEqual(announcedAsAssigned({}, ["bob", "carol"]), false);
+});
+
+test("assignedMessage is localized and generic", () => {
+  assert.deepStrictEqual(assignedMessage("en", "Rex"),
+      {title: "Rex", body: "A task was assigned to you"});
+  assert.deepStrictEqual(assignedMessage("pl", "Rex"),
+      {title: "Rex", body: "Przypisano Ci zadanie"});
+});
+
+test("keepsAssignee: only an owner of a still-shared pet", () => {
+  assert.strictEqual(keepsAssignee("bob", ["ala", "bob"]), true);
+  assert.strictEqual(keepsAssignee("bob", ["ala", "carol"]), false); // left
+  // the only owner left – the app hides the field, so the event goes back
+  // to everyone (a later co-owner would otherwise never be reminded)
+  assert.strictEqual(keepsAssignee("ala", ["ala"]), false);
+  assert.strictEqual(keepsAssignee("ala", []), false);
 });

@@ -28,6 +28,7 @@ class PetEvent extends Equatable {
     this.recurrenceDoneAt = const {},
     this.templateId,
     this.viewerIds = const [],
+    this.assigneeId,
   });
 
   final String id;
@@ -74,6 +75,13 @@ class PetEvent extends Equatable {
   /// in the rules is based on the pet document – this field is just a helper.
   final List<String> viewerIds;
 
+  /// The co-owner responsible for the event – only they get its reminder
+  /// (and calendar entry). Null = all of the pet's owners (also every event
+  /// created before the field existed). Always null for a personal event.
+  /// Whether it still counts is decided by `effectiveAssignee`
+  /// (`assignment.dart`).
+  final String? assigneeId;
+
   /// A virtual occurrence is "done" if its date is in the template's recurrenceCompletions.
   bool get isVirtual => templateId != null;
 
@@ -111,6 +119,7 @@ class PetEvent extends Equatable {
       templateId: data['templateId'] as String?,
       viewerIds:
           (data['viewerIds'] as List<dynamic>?)?.cast<String>() ?? const [],
+      assigneeId: data['assigneeId'] as String?,
     );
   }
 
@@ -137,6 +146,7 @@ class PetEvent extends Equatable {
         },
         'templateId': templateId,
         'viewerIds': viewerIds,
+        'assigneeId': assigneeId,
       };
 
   PetEvent copyWith({
@@ -158,6 +168,7 @@ class PetEvent extends Equatable {
     Object? disease = _sentinel,
     Object? templateId = _sentinel,
     List<String>? viewerIds,
+    Object? assigneeId = _sentinel,
   }) =>
       PetEvent(
         id: id,
@@ -186,6 +197,8 @@ class PetEvent extends Equatable {
         templateId:
             templateId == _sentinel ? this.templateId : templateId as String?,
         viewerIds: viewerIds ?? this.viewerIds,
+        assigneeId:
+            assigneeId == _sentinel ? this.assigneeId : assigneeId as String?,
       );
 
   @override
@@ -194,6 +207,7 @@ class PetEvent extends Equatable {
         notes, reminderMinutes, isDone, doneAt, notificationId, recurrence,
         product, disease, isTemplate, recurrenceExceptions,
         recurrenceCompletions, recurrenceDoneAt, templateId, viewerIds,
+        assigneeId,
       ];
 }
 

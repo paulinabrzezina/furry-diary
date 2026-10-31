@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../core/providers/auth_provider.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/services/error_reporter.dart';
 import '../../../core/utils/network_error.dart';
@@ -17,6 +18,7 @@ import '../../products/domain/product_entry.dart';
 import '../../products/presentation/product_autocomplete_field.dart';
 import '../data/event_providers.dart';
 import '../data/event_repository.dart';
+import '../domain/assignment.dart';
 import '../domain/event_model.dart';
 import '../domain/event_type.dart';
 import '../domain/recurrence_config.dart';
@@ -24,6 +26,9 @@ import '../../../shared/widgets/dialog_actions.dart';
 import '../../../shared/widgets/gradient_app_bar.dart';
 import '../../../shared/widgets/gradient_button.dart';
 import '../../../shared/widgets/pet_cards.dart';
+import '../../pets/data/pet_providers.dart';
+import '../../pets/domain/pet_model.dart';
+import 'assignee_label.dart';
 import 'recurrence_section.dart';
 
 class EventFormScreen extends ConsumerStatefulWidget {
@@ -61,6 +66,9 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
   TimeOfDay _time = TimeOfDay.now();
   int? _reminderMinutes;
   String? _selectedPetId;
+
+  /// Co-owner responsible for the event (null = everyone).
+  String? _assigneeId;
   RecurrenceConfig? _recurrence;
   bool _loading = false;
   bool _showValidationError = false;
@@ -192,6 +200,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
     _time = TimeOfDay.fromDateTime(event.dateTime);
     _reminderMinutes = event.reminderMinutes;
     _selectedPetId = event.petId;
+    _assigneeId = event.assigneeId;
     _recurrence = event.recurrence;
   }
 
@@ -204,6 +213,19 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
     _productFocusNode.dispose();
     _petRowScroll.dispose();
     super.dispose();
+  }
+
+  /// The selected pet among [pets] (null for a personal event or while the
+  /// pets are loading).
+  Pet? _petIn(List<Pet>? pets, String? id) =>
+      pets?.where((p) => p.id == id).firstOrNull;
+
+  /// The assignee to save: what the field shows ([effectiveAssignee]).
+  String? get _assigneeToSave {
+    final pet =
+        _petIn(ref.read(petsForFormProvider).valueOrNull, _selectedPetId);
+    if (pet == null) return _assigneeId; // not loaded – the repository checks
+    return effectiveAssignee(pet, _assigneeId);
   }
 
   Future<void> _submit(AppLocalizations l10n) async {
@@ -239,6 +261,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
             product: product,
             disease: disease,
             petId: _selectedPetId,
+            assigneeId: _assigneeToSave,
           ), original: _event));
         }
       } else {
@@ -252,6 +275,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
           recurrence: _recurrence,
           product: product,
           disease: disease,
+          assigneeId: _assigneeToSave,
         ));
       }
       if (!synced && mounted) {
@@ -440,6 +464,14 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
       });
     }
 
+    final myUid = ref.watch(authUserProvider).valueOrNull?.uid;
+    final selectedPet = _petIn(petsAsync.valueOrNull, _selectedPetId);
+    final shared = selectedPet != null && selectedPet.ownerIds.length > 1;
+    final ownerEmails = shared
+        ? ref.watch(petOwnerEmailsProvider(selectedPet.id)).valueOrNull ??
+            const <String, String>{}
+        : const <String, String>{};
+
     final allEvents = ref.watch(recentEventsProvider).valueOrNull ?? [];
     final dbProducts = _hasProduct
         ? (_isSharedType(_type)
@@ -503,6 +535,11 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
                       _selectedPetId = id;
                       // an explicit "None" must not be auto-replaced again
                       _petChosenByUser = true;
+                      // the assignee must be an owner of the chosen pet
+                      final pet = _petIn(pets, id);
+                      _assigneeId = pet == null
+                          ? null
+                          : effectiveAssignee(pet, _assigneeId);
                     });
                 if (!_scrolledToPet && selected != null) {
                   _scrolledToPet = true;
@@ -547,6 +584,35 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
               },
             ),
             const SizedBox(height: 16),
+
+            // Assignee – only for a pet with several owners
+            if (shared) ...[
+              DropdownButtonFormField<String?>(
+                // An assignee who has left the pet shows (and saves) as
+                // "everyone".
+                value: effectiveAssignee(selectedPet, _assigneeId),
+                borderRadius: BorderRadius.circular(16),
+                decoration: InputDecoration(
+                  labelText: l10n.eventFieldAssignee,
+                  helperText: l10n.eventAssigneeHint,
+                  helperMaxLines: 2,
+                ),
+                items: [
+                  DropdownMenuItem(
+                      value: null, child: Text(l10n.eventAssigneeEveryone)),
+                  for (final id in ownersMeFirst(selectedPet, myUid))
+                    DropdownMenuItem(
+                      value: id,
+                      child: Text(
+                        ownerLabel(l10n, ownerEmails, id, myUid),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _assigneeId = v),
+              ),
+              const SizedBox(height: 16),
+            ],
 
             // Title (optional – fallback: type name)
             TextFormField(

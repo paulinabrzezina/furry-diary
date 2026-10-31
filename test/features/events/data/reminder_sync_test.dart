@@ -29,6 +29,7 @@ void main() {
     bool isTemplate = false,
     RecurrenceConfig? recurrence,
     List<String> completions = const [],
+    String? assigneeId,
   }) =>
       PetEvent(
         id: id,
@@ -42,11 +43,65 @@ void main() {
         isTemplate: isTemplate,
         recurrence: recurrence,
         recurrenceCompletions: completions,
+        assigneeId: assigneeId,
       );
 
   group('computeReminders', () {
+    test('reminds only the assignee; unassigned events remind everyone', () {
+      const daily = RecurrenceConfig(
+          type: RecurrenceType.fixed, interval: 1, unit: RecurrenceUnit.days);
+      final events = [
+        event(id: 'all'),
+        event(id: 'mine', assigneeId: 'alice'),
+        event(id: 'bobs', assigneeId: 'bob'),
+      ];
+      final templates = [
+        event(id: 'tAll', isTemplate: true, recurrence: daily),
+        event(
+            id: 'tBob', isTemplate: true, recurrence: daily, assigneeId: 'bob'),
+      ];
+      List<String> idsFor(String uid) => computeReminders(
+            uid: uid,
+            events: events,
+            templates: templates,
+            pets: [pet],
+            now: now,
+          ).map((r) => r.eventId).toList()
+            ..sort();
+      expect(idsFor('alice'), ['all', 'mine', 'tAll']);
+      expect(idsFor('bob'), ['all', 'bobs', 'tAll', 'tBob']);
+    });
+
+    test('an assignee who left the pet falls back to everyone', () {
+      // carol is no longer among the pet's owners
+      final r = computeReminders(
+        uid: 'alice',
+        events: [event(assigneeId: 'carol')],
+        templates: [],
+        pets: [pet],
+        now: now,
+      );
+      expect(r, hasLength(1));
+    });
+
+    test('an assignment on a single-owner pet doesn\'t count', () {
+      // bob left; until the server resets assigneeId it still names him
+      final solo = Pet(
+          id: 'solo', userId: 'alice', name: 'Tom',
+          species: pet.species, ownerIds: const ['alice']);
+      final r = computeReminders(
+        uid: 'alice',
+        events: [event(petId: 'solo', assigneeId: 'bob')],
+        templates: [],
+        pets: [solo],
+        now: now,
+      );
+      expect(r, hasLength(1));
+    });
+
     test('schedules future events of any co-owner, with pet name and time', () {
       final r = computeReminders(
+          uid: 'alice',
           events: [event()], templates: [], pets: [pet], now: now);
       expect(r, hasLength(1));
       expect(r.single.id, reminderIdFor('e1'));
@@ -58,6 +113,7 @@ void main() {
 
     test('skips done events, events without reminder and past reminders', () {
       final r = computeReminders(
+        uid: 'alice',
         events: [
           event(id: 'done', isDone: true),
           event(id: 'none', reminder: null),
@@ -72,6 +128,7 @@ void main() {
 
     test('personal event body is just the time', () {
       final r = computeReminders(
+          uid: 'alice',
           events: [event(petId: null)], templates: [], pets: [], now: now);
       expect(r.single.body, '09:00');
     });
@@ -88,6 +145,7 @@ void main() {
         completions: const ['2026-05-11'],
       );
       final r = computeReminders(
+          uid: 'alice',
           events: [], templates: [tmpl], pets: [pet], now: now);
       // today 12:15 → reminder 11:45 already passed; 11.05 completed → 12.05
       expect(r.single.at, DateTime(2026, 5, 12, 11, 45));
@@ -102,6 +160,7 @@ void main() {
           type: RecurrenceType.fixed, interval: 1, unit: RecurrenceUnit.days);
       final tmpl = event(id: 't1', isTemplate: true, recurrence: daily);
       final r = computeReminders(
+          uid: 'alice',
           events: [tmpl], templates: [tmpl], pets: [pet], now: now);
       expect(r, hasLength(1));
     });
@@ -112,6 +171,7 @@ void main() {
           event(id: 'e$i', at: DateTime(2026, 6, 5 - i, 9)),
       ];
       final r = computeReminders(
+          uid: 'alice',
           events: events, templates: [], pets: [pet], now: now, limit: 3);
       expect(r.map((e) => e.eventId), ['e4', 'e3', 'e2']);
     });
@@ -121,7 +181,7 @@ void main() {
           type: RecurrenceType.fixed, interval: 0, unit: RecurrenceUnit.months);
       final tmpl = event(id: 't0', isTemplate: true, recurrence: broken);
       expect(
-        computeReminders(events: [], templates: [tmpl], pets: [], now: now),
+        computeReminders(uid: 'alice', events: [], templates: [tmpl], pets: [], now: now),
         hasLength(1),
       );
     });

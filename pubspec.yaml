@@ -1,7 +1,7 @@
 name: furry_diary
 description: Aplikacja do monitorowania zdrowia zwierząt domowych.
 publish_to: 'none'
-version: 1.0.3+5
+version: 1.0.4+6
 
 environment:
   sdk: '>=3.3.0 <4.0.0'

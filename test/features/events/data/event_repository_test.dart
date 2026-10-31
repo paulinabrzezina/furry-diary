@@ -597,6 +597,165 @@ void main() {
 
   });
 
+  // ── assignee ───────────────────────────────────────────────────────────────
+
+  group('assigneeId', () {
+    Future<PetEvent> add({String? petId = 'pet-1', String? assigneeId}) =>
+        repo.addEvent(
+          title: 'Vet',
+          type: EventType.vet,
+          dateTime: DateTime(2025, 4, 10),
+          petId: petId,
+          assigneeId: assigneeId,
+        );
+
+    test('addEvent keeps an assignee who owns the pet', () async {
+      await seedPet('pet-1', [uid, 'co-owner']);
+      final event = await add(assigneeId: 'co-owner');
+      expect(event.assigneeId, 'co-owner');
+      expect((await readData(event.id))['assigneeId'], 'co-owner');
+    });
+
+    test('addEvent drops an assignee who is not an owner', () async {
+      await seedPet('pet-1', [uid, 'co-owner']);
+      final event = await add(assigneeId: 'stranger');
+      expect((await readData(event.id))['assigneeId'], isNull);
+    });
+
+    test('addEvent drops the assignee of a single-owner pet', () async {
+      // e.g. the next after-done occurrence right after the co-owner left:
+      // kept, it would silently stop a later co-owner from being reminded.
+      await seedPet('pet-1', [uid]);
+      final event = await add(assigneeId: uid);
+      expect(event.assigneeId, isNull);
+      expect((await readData(event.id))['assigneeId'], isNull);
+    });
+
+    test('a personal event has no assignee', () async {
+      final event = await add(petId: null, assigneeId: uid);
+      expect((await readData(event.id))['assigneeId'], isNull);
+    });
+
+    test('updateEvent writes a new assignee with assignedBy', () async {
+      await seedPet('pet-1', [uid, 'co-owner']);
+      final event = await add();
+      await repo.updateEvent(event.copyWith(assigneeId: 'co-owner'),
+          original: event);
+      final data = await readData(event.id);
+      expect(data['assigneeId'], 'co-owner');
+      expect(data['assignedBy'], uid);
+    });
+
+    test('updateEvent without an assignee change leaves assignedBy alone',
+        () async {
+      await seedPet('pet-1', [uid, 'co-owner']);
+      final event = await add(assigneeId: 'co-owner');
+      await eventsCol().doc(event.id).update({'assignedBy': 'co-owner'});
+      await repo.updateEvent(event.copyWith(title: 'Vet v2'), original: event);
+      final data = await readData(event.id);
+      expect(data['assigneeId'], 'co-owner');
+      expect(data['assignedBy'], 'co-owner');
+    });
+
+    test('asks for notification permission only if the caller is reminded',
+        () async {
+      await seedPet('pet-1', [uid, 'co-owner']);
+      Future<PetEvent> withReminder(String? assigneeId) => repo.addEvent(
+            title: 'Vet',
+            type: EventType.vet,
+            dateTime: DateTime.now().add(const Duration(days: 2)),
+            petId: 'pet-1',
+            reminderMinutes: 60,
+            assigneeId: assigneeId,
+          );
+
+      final forCoOwner = await withReminder('co-owner');
+      verifyNever(() => notifications.ensurePermission());
+      await repo.updateEvent(forCoOwner.copyWith(title: 'Vet v2'),
+          original: forCoOwner);
+      verifyNever(() => notifications.ensurePermission());
+
+      await withReminder(uid);
+      await withReminder(null);
+      verify(() => notifications.ensurePermission()).called(2);
+    });
+
+    test('addEvent records who picked the assignee', () async {
+      await seedPet('pet-1', [uid, 'co-owner']);
+      expect((await readData((await add(assigneeId: 'co-owner')).id))
+          ['assignedBy'], uid);
+      // nobody assigned an event for everyone
+      expect((await readData((await add()).id)).containsKey('assignedBy'),
+          isFalse);
+    });
+
+    test('moving to another pet writes the assignee valid for it', () async {
+      // A co-owner assigned the event to themselves while the form was open
+      // – the form's original still says "everyone". The co-owner doesn't
+      // own the new pet, so the stored assignee must go (rules check it).
+      await seedPet('pet-1', [uid, 'co-owner']);
+      await seedPet('pet-2', [uid]);
+      final event = await add();
+      await eventsCol().doc(event.id).update({'assigneeId': 'co-owner'});
+      await repo.updateEvent(event.copyWith(petId: 'pet-2'), original: event);
+      final data = await readData(event.id);
+      expect(data['petId'], 'pet-2');
+      expect(data['assigneeId'], isNull);
+    });
+
+    test('updateEvent clears an assignee who has left the pet', () async {
+      await seedPet('pet-1', [uid, 'co-owner']);
+      final event = await add(assigneeId: 'co-owner');
+      await seedPet('pet-1', [uid]);
+      await repo.updateEvent(event.copyWith(title: 'Vet v2'), original: event);
+      expect((await readData(event.id))['assigneeId'], isNull);
+    });
+
+    test('afterDone: the next occurrence keeps the assignee', () async {
+      await seedPet('pet-1', [uid, 'co-owner']);
+      final event = await repo.addEvent(
+        title: 'Monthly med',
+        type: EventType.medication,
+        dateTime: DateTime(2025, 4, 10),
+        petId: 'pet-1',
+        assigneeId: 'co-owner',
+        recurrence: const RecurrenceConfig(
+          type: RecurrenceType.afterDone,
+          interval: 30,
+          unit: RecurrenceUnit.days,
+        ),
+      );
+      await repo.markAsDone(event);
+      final nextId = (await readData(event.id))['nextOccurrenceId'] as String;
+      final next = await readData(nextId);
+      expect(next['assigneeId'], 'co-owner');
+      // inherited, not assigned – announced as a new event, not "assigned
+      // to you"
+      expect(next.containsKey('assignedBy'), isFalse);
+    });
+
+    test('afterDone: the next occurrence takes the stored assignee, not the '
+        'screen\'s stale copy', () async {
+      await seedPet('pet-1', [uid, 'co-owner']);
+      final stale = await repo.addEvent(
+        title: 'Monthly med',
+        type: EventType.medication,
+        dateTime: DateTime(2025, 4, 10),
+        petId: 'pet-1',
+        recurrence: const RecurrenceConfig(
+          type: RecurrenceType.afterDone,
+          interval: 30,
+          unit: RecurrenceUnit.days,
+        ),
+      );
+      // The co-owner assigns it to themselves after this copy was read.
+      await eventsCol().doc(stale.id).update({'assigneeId': 'co-owner'});
+      await repo.markAsDone(stale);
+      final nextId = (await readData(stale.id))['nextOccurrenceId'] as String;
+      expect((await readData(nextId))['assigneeId'], 'co-owner');
+    });
+  });
+
   // ── queries feeding the views (after the pagination refactor) ────────────────
 
   Future<void> seedRawEvent(
