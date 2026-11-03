@@ -616,6 +616,7 @@ async function deleteUserAndData(uid, email) {
   // Per pet, decide inside a transaction on fresh data: an invite accepted or
   // a co-owner leaving in the meantime must not lead to deleting a pet that
   // now has other owners, or to an orphaned pet with no owners at all.
+  const deletedPets = new Set();
   for (const doc of owned.docs) {
     const deleted = await db.runTransaction(async (tx) => {
       const snap = await tx.get(doc.ref);
@@ -632,7 +633,10 @@ async function deleteUserAndData(uid, email) {
       tx.update(doc.ref, update);
       return false;
     });
-    if (deleted) await deletePetData(doc.id);
+    if (deleted) {
+      deletedPets.add(doc.id);
+      await deletePetData(doc.id);
+    }
   }
   for (const doc of invited.docs) {
     await doc.ref.update({
@@ -649,9 +653,12 @@ async function deleteUserAndData(uid, email) {
   try {
     const prefix = `pet_photos/${uid}/`;
     const keep = await photosInUse(photoUrlBase(), prefix);
+    // Also the pets that remain from the queries above, whatever their URL
+    // looks like (photosInUse matches only canonical ones) – from the
+    // snapshots already read, no extra reads.
     for (const doc of [...owned.docs, ...invited.docs]) {
-      const snap = await doc.ref.get();
-      const path = snap.exists ? storagePathFromUrl(snap.get("photoUrl")) : null;
+      if (deletedPets.has(doc.id)) continue;
+      const path = storagePathFromUrl(doc.get("photoUrl"));
       if (path) keep.add(path);
     }
     const [files] = await getStorage().bucket().getFiles({prefix});

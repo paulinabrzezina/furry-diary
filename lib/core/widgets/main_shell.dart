@@ -61,14 +61,30 @@ class _MainShellState extends ConsumerState<MainShell> {
       return;
     }
     _calendarOfferChecked = true;
-    final settings = await ref.read(calendarSyncSettingsProvider.future);
-    if (!await shouldOfferCalendarSync(settings) || !mounted) return;
-    if (_showingDialog) {
-      // An invite came in meanwhile – try again after it.
-      _calendarOfferChecked = false;
-      return;
+    // Called unawaited – nothing may escape, and a failure must not leave
+    // `_showingDialog` set, or invite dialogs would never show again.
+    var shown = false;
+    try {
+      final settings = await ref.read(calendarSyncSettingsProvider.future);
+      if (!await shouldOfferCalendarSync(settings) || !mounted) return;
+      if (_showingDialog) {
+        // An invite came in meanwhile – try again after it.
+        _calendarOfferChecked = false;
+        return;
+      }
+      _showingDialog = shown = true;
+      await _showCalendarSyncOffer();
+    } catch (e, st) {
+      reportError(e, st, 'calendar sync offer failed');
+    } finally {
+      if (shown) {
+        _showingDialog = false;
+        if (mounted) _processNextInvite();
+      }
     }
-    _showingDialog = true;
+  }
+
+  Future<void> _showCalendarSyncOffer() async {
     final l10n = AppLocalizations.of(context);
     final accepted = await showDialog<bool>(
       context: context,
@@ -101,8 +117,6 @@ class _MainShellState extends ConsumerState<MainShell> {
         }
       }
     }
-    _showingDialog = false;
-    if (mounted) _processNextInvite();
   }
 
   void _handleInvites(List<Pet> invites) {

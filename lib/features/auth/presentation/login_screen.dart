@@ -120,6 +120,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     super.dispose();
   }
 
+  /// Sign-in error codes caused by what the user typed (or by the lockout) –
+  /// expected, so they aren't reported to Crashlytics.
+  static const _expectedSignInErrors = {
+    'user-not-found',
+    'wrong-password',
+    'invalid-credential',
+    'invalid-email',
+    'too-many-requests',
+  };
+
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
     final l10n = AppLocalizations.of(context);
@@ -141,13 +151,19 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       _failedAttempts = 0;
       _lockedUntil = null;
       _clearLockState().ignore();
-    } on FirebaseAuthException catch (e) {
+    } on FirebaseAuthException catch (e, st) {
       if (!mounted) return;
-      debugPrint('sign-in failed: [${e.code}] ${e.message}');
       // Offline isn't a wrong password – it must not count towards the lock.
       if (isNetworkError(e)) {
+        debugPrint('sign-in failed: [${e.code}] ${e.message}');
         setState(() => _errorMessage = l10n.commonNoConnection);
         return;
+      }
+      if (_expectedSignInErrors.contains(e.code)) {
+        debugPrint('sign-in failed: [${e.code}] ${e.message}');
+      } else {
+        // Ends in the generic message – the cause must reach Crashlytics.
+        reportError(e, st, 'Sign-in failed');
       }
       _recordFailure();
       setState(() {
@@ -163,8 +179,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 _ => l10n.authErrorGeneric,
               };
       });
-    } catch (e) {
-      debugPrint('sign-in failed: $e');
+    } catch (e, st) {
+      reportError(e, st, 'Sign-in failed');
       if (mounted) {
         setState(() => _errorMessage = isNetworkError(e)
             ? l10n.commonNoConnection
