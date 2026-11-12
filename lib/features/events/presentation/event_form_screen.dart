@@ -426,9 +426,13 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
   Map<String, String?> _buildProductMap(
       List<PetEvent> events, EventType type, List<ProductEntry> dbProducts) {
     final map = <String, String?>{};
+    // Names already suggested, compared like the admin duplicate check, so
+    // "bravecto" typed in an event doesn't show next to "Bravecto" from the
+    // database (or twice with different case from the history).
+    final seen = <String>{};
     // Product database – disease from the database takes priority
     for (final p in dbProducts) {
-      map[p.name] = p.disease;
+      if (seen.add(normalizeProductName(p.name))) map[p.name] = p.disease;
     }
     // History – fills in products not in the database; doesn't overwrite disease from the database.
     // Treatment and deworming share a common history.
@@ -436,8 +440,11 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
       final typeMatch = _isSharedType(type)
           ? _isSharedType(e.type)
           : e.type == type;
-      if (typeMatch && (e.product?.isNotEmpty ?? false)) {
-        map.putIfAbsent(e.product!, () => e.disease);
+      final product = e.product?.trim() ?? '';
+      if (typeMatch &&
+          product.isNotEmpty &&
+          seen.add(normalizeProductName(product))) {
+        map[product] = e.disease;
       }
     }
     return map;

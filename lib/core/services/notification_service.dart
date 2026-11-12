@@ -221,6 +221,20 @@ class NotificationService {
   Future<Set<int>> pendingIds() async =>
       (await _plugin.pendingNotificationRequests()).map((r) => r.id).toSet();
 
+  /// Notifications currently shown in the system tray (id → payload). Empty
+  /// where the platform can't tell.
+  Future<Map<int, String?>> activeNotifications() async {
+    try {
+      final active = await _plugin.getActiveNotifications();
+      return {
+        for (final n in active)
+          if (n.id != null) n.id!: n.payload,
+      };
+    } catch (_) {
+      return const {};
+    }
+  }
+
   /// Cancel a notification by id.
   Future<void> cancelNotification(int id) async {
     await _plugin.cancel(id);

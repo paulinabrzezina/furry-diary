@@ -45,3 +45,35 @@ class ProductEntry extends Equatable {
   @override
   List<Object?> get props => [id, name, type, disease];
 }
+
+/// Medication and deworming share one pool (the event form suggests both for
+/// either type, and the admin panel lists them in one tab); vaccinations have
+/// their own.
+bool sameProductPool(EventType a, EventType b) => _pool(a) == _pool(b);
+
+EventType _pool(EventType t) =>
+    t == EventType.deworming ? EventType.medication : t;
+
+/// Name used for duplicate detection: case-insensitive, whitespace collapsed.
+String normalizeProductName(String name) =>
+    name.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+
+/// The product in [products] that [name] would duplicate within [type]'s
+/// pool, or null. [exceptId] skips the product being edited.
+ProductEntry? findDuplicateProduct(
+  Iterable<ProductEntry> products, {
+  required String name,
+  required EventType type,
+  String? exceptId,
+}) {
+  final key = normalizeProductName(name);
+  if (key.isEmpty) return null;
+  for (final p in products) {
+    if (p.id != exceptId &&
+        sameProductPool(p.type, type) &&
+        normalizeProductName(p.name) == key) {
+      return p;
+    }
+  }
+  return null;
+}

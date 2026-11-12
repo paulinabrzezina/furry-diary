@@ -169,17 +169,18 @@ class _ProductList extends ConsumerWidget {
 
 // ── Add dialog ────────────────────────────────────────────────────────────────
 
-class _AddProductDialog extends StatefulWidget {
+class _AddProductDialog extends ConsumerStatefulWidget {
   const _AddProductDialog({required this.type, required this.repo});
   final EventType type;
   final IAdminRepository repo;
 
   @override
-  State<_AddProductDialog> createState() => _AddProductDialogState();
+  ConsumerState<_AddProductDialog> createState() => _AddProductDialogState();
 }
 
-class _AddProductDialogState extends State<_AddProductDialog>
+class _AddProductDialogState extends ConsumerState<_AddProductDialog>
     with _ProductSaveMixin {
+  @override
   final _nameCtrl = TextEditingController();
   final _diseaseCtrl = TextEditingController();
 
@@ -195,6 +196,7 @@ class _AddProductDialogState extends State<_AddProductDialog>
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final duplicate = _isDuplicate(widget.type);
 
     return AlertDialog(
       title: Text(l10n.adminProductAddTitle(widget.type.label(l10n))),
@@ -205,8 +207,12 @@ class _AddProductDialogState extends State<_AddProductDialog>
             TextField(
               controller: _nameCtrl,
               autofocus: true,
-              decoration: InputDecoration(labelText: l10n.adminProductFieldName),
+              decoration: InputDecoration(
+                labelText: l10n.adminProductFieldName,
+                errorText: duplicate ? l10n.adminProductDuplicate : null,
+              ),
               textCapitalization: TextCapitalization.sentences,
+              onChanged: (_) => setState(() {}),
             ),
             if (_hasDisease) ...[
               const SizedBox(height: 12),
@@ -225,7 +231,7 @@ class _AddProductDialogState extends State<_AddProductDialog>
           actionLabel: l10n.commonSave,
           loading: _loading,
           onCancel: () => Navigator.pop(context),
-          onAction: () async {
+          onAction: duplicate ? null : () async {
             final name = _nameCtrl.text.trim();
             if (name.isEmpty) return;
             setState(() => _loading = true);
@@ -243,17 +249,19 @@ class _AddProductDialogState extends State<_AddProductDialog>
 
 // ── Edit dialog ───────────────────────────────────────────────────────────────
 
-class _EditProductDialog extends StatefulWidget {
+class _EditProductDialog extends ConsumerStatefulWidget {
   const _EditProductDialog({required this.product, required this.repo});
   final ProductEntry product;
   final IAdminRepository repo;
 
   @override
-  State<_EditProductDialog> createState() => _EditProductDialogState();
+  ConsumerState<_EditProductDialog> createState() =>
+      _EditProductDialogState();
 }
 
-class _EditProductDialogState extends State<_EditProductDialog>
+class _EditProductDialogState extends ConsumerState<_EditProductDialog>
     with _ProductSaveMixin {
+  @override
   late final TextEditingController _nameCtrl;
   late final TextEditingController _diseaseCtrl;
 
@@ -276,6 +284,8 @@ class _EditProductDialogState extends State<_EditProductDialog>
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final duplicate =
+        _isDuplicate(widget.product.type, exceptId: widget.product.id);
     return AlertDialog(
       title: Text(l10n.adminProductEditTitle),
       content: SingleChildScrollView(
@@ -285,8 +295,12 @@ class _EditProductDialogState extends State<_EditProductDialog>
             TextField(
               controller: _nameCtrl,
               autofocus: true,
-              decoration: InputDecoration(labelText: l10n.adminProductFieldName),
+              decoration: InputDecoration(
+                labelText: l10n.adminProductFieldName,
+                errorText: duplicate ? l10n.adminProductDuplicate : null,
+              ),
               textCapitalization: TextCapitalization.sentences,
+              onChanged: (_) => setState(() {}),
             ),
             if (_hasDisease) ...[
               const SizedBox(height: 12),
@@ -305,7 +319,7 @@ class _EditProductDialogState extends State<_EditProductDialog>
           actionLabel: l10n.commonSave,
           loading: _loading,
           onCancel: () => Navigator.pop(context),
-          onAction: () async {
+          onAction: duplicate ? null : () async {
             final name = _nameCtrl.text.trim();
             if (name.isEmpty) return;
             setState(() => _loading = true);
@@ -325,8 +339,19 @@ class _EditProductDialogState extends State<_EditProductDialog>
 /// Shared save flow of the product dialogs: closes on success, otherwise
 /// shows an error and re-enables the button. The spinner used to stay on
 /// forever when the write failed (no catch) or never got confirmed offline.
-mixin _ProductSaveMixin<T extends StatefulWidget> on State<T> {
+mixin _ProductSaveMixin<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   bool _loading = false;
+
+  TextEditingController get _nameCtrl;
+
+  /// Whether the typed name already exists in [type]'s pool. The admin list
+  /// is open behind the dialog, so the products are already loaded.
+  bool _isDuplicate(EventType type, {String? exceptId}) {
+    final products = ref.watch(allProductsProvider).valueOrNull ?? const [];
+    return findDuplicateProduct(products,
+            name: _nameCtrl.text, type: type, exceptId: exceptId) !=
+        null;
+  }
 
   Future<void> _save(
       BuildContext context, AppLocalizations l10n, Future<void> write) async {

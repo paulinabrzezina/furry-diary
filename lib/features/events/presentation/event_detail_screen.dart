@@ -120,6 +120,14 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
     await _runSave(() => ref.read(eventRepositoryProvider).setDoneAt(e, picked));
   }
 
+  /// Marks a pending event done at a picked past moment (done earlier and
+  /// only recorded now).
+  Future<void> _markDoneEarlier(PetEvent e) async {
+    final picked = await _pickDoneAt(e.dateTime);
+    if (picked == null || !mounted) return;
+    await _toggleDone(e, doneAt: picked);
+  }
+
   /// Runs a write, reporting a failure.
   Future<void> _runSave(Future<void> Function() save) async {
     final l10n = AppLocalizations.of(context);
@@ -164,13 +172,17 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
   /// it fails (it used to be fire-and-forget, so the failure crashed the app
   /// and the user never learned the event wasn't marked). Same handling as
   /// the list checkbox.
-  Future<void> _toggleDone(PetEvent e) async {
+  ///
+  /// [doneAt] – when it was actually done (an archival completion); now by
+  /// default.
+  Future<void> _toggleDone(PetEvent e, {DateTime? doneAt}) async {
     final l10n = AppLocalizations.of(context);
     final repo = ref.read(eventRepositoryProvider);
     setState(() => _togglingDone = true);
     try {
-      await saveWithTimeout(
-          e.isDone ? repo.markAsUndone(e) : repo.markAsDone(e));
+      await saveWithTimeout(e.isDone
+          ? repo.markAsUndone(e)
+          : repo.markAsDone(e, doneAt: doneAt));
       if (mounted) context.pop();
     } catch (err, st) {
       reportError(err, st, 'toggle done failed');
@@ -557,6 +569,18 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
                   ],
                 ),
               ),
+            if (!e.isDone) ...[
+              const SizedBox(height: 8),
+              TextButton.icon(
+                onPressed:
+                    _togglingDone ? null : () => _markDoneEarlier(e),
+                icon: const Icon(Icons.history, size: 18),
+                label: Text(l10n.eventMarkDoneEarlier),
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(double.infinity, 44),
+                ),
+              ),
+            ],
           ],
         ),
       ),

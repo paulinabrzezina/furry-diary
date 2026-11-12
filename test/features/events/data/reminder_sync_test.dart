@@ -342,4 +342,91 @@ void main() {
       verify(() => notifications.cancelAll()).called(1);
     });
   });
+
+  group('isDoneEventRoute', () {
+    const daily = RecurrenceConfig(
+        type: RecurrenceType.fixed, interval: 1, unit: RecurrenceUnit.days);
+    final done = DateTime(2026, 5, 9, 9);
+    final pending = DateTime(2026, 5, 11, 9);
+    final events = [event(id: 'd', isDone: true), event(id: 'p')];
+    final templates = [
+      event(
+        id: 't',
+        isTemplate: true,
+        recurrence: daily,
+        at: DateTime(2026, 5, 1, 9),
+        completions: [RecurrenceConfig.isoDateKey(done)],
+      ),
+    ];
+    bool check(String route) =>
+        isDoneEventRoute(route, events: events, templates: templates);
+    String occ(DateTime at) => ReminderSpec(
+            id: 0, eventId: 't', title: '', body: '', at: at, occurrence: at)
+        .route;
+
+    test('a done event is done, a pending one is not', () {
+      expect(check('/events/d'), isTrue);
+      expect(check('/events/p'), isFalse);
+    });
+
+    test('a completed series occurrence is done, the others are not', () {
+      expect(check(occ(done)), isTrue);
+      expect(check(occ(pending)), isFalse);
+      expect(check('/events/t'), isFalse);
+    });
+
+    test('unknown events and other routes are left alone', () {
+      expect(check('/events/missing'), isFalse);
+      expect(check('/pets/d'), isFalse);
+    });
+  });
+
+  group('ReminderSync – notifications already shown', () {
+    late MockNotificationService notifications;
+    late ReminderSync sync;
+
+    setUp(() {
+      notifications = MockNotificationService();
+      sync = ReminderSync(notifications);
+      when(() => notifications.pendingIds()).thenAnswer((_) async => {5});
+      when(() => notifications.cancelNotification(any()))
+          .thenAnswer((_) async {});
+      when(() => notifications.scheduleEventReminder(
+            id: any(named: 'id'),
+            title: any(named: 'title'),
+            body: any(named: 'body'),
+            scheduledAt: any(named: 'scheduledAt'),
+            payload: any(named: 'payload'),
+            promptForPermission: any(named: 'promptForPermission'),
+          )).thenAnswer((_) async {});
+      when(() => notifications.activeNotifications()).thenAnswer((_) async => {
+            3: '/events/done',
+            4: '/events/open',
+            5: '/events/tmpl?at=x', // shares the id of a pending reminder
+          });
+    });
+
+    test('removes the ones about done events and reschedules a shared id',
+        () async {
+      final next = ReminderSpec(
+          id: 5, eventId: 'tmpl', title: 'T', body: 'b', at: DateTime(2030));
+      // The first sync records id 5 as scheduled; the second one, after the
+      // occurrence shown in the tray was ticked off, must schedule it again.
+      await sync.apply([next]);
+      await sync.apply([next],
+          isDone: (r) => r == '/events/done' || r.startsWith('/events/tmpl'));
+
+      verify(() => notifications.cancelNotification(3)).called(1);
+      verify(() => notifications.cancelNotification(5)).called(1);
+      verifyNever(() => notifications.cancelNotification(4));
+      verify(() => notifications.scheduleEventReminder(
+            id: 5,
+            title: any(named: 'title'),
+            body: any(named: 'body'),
+            scheduledAt: any(named: 'scheduledAt'),
+            payload: any(named: 'payload'),
+            promptForPermission: any(named: 'promptForPermission'),
+          )).called(2);
+    });
+  });
 }

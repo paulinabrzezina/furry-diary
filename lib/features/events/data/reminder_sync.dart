@@ -144,6 +144,40 @@ List<ReminderSpec> computeReminders({
   return result.take(limit).toList();
 }
 
+/// Whether a notification opening [route] (`/events/<id>` or
+/// `/events/<id>?at=<occurrence>`, see [ReminderSpec.route]) is about
+/// something already done – a done event, or a completed (or removed)
+/// occurrence of a series. Such a notification must not stay in the tray.
+/// Unknown events count as not done (they may just be outside the loaded
+/// window).
+bool isDoneEventRoute(
+  String route, {
+  required List<PetEvent> events,
+  required List<PetEvent> templates,
+}) {
+  final uri = Uri.tryParse(route);
+  if (uri == null ||
+      uri.pathSegments.length != 2 ||
+      uri.pathSegments.first != 'events') {
+    return false;
+  }
+  final id = uri.pathSegments[1];
+  final atParam = uri.queryParameters['at'];
+  final at = atParam != null ? DateTime.tryParse(atParam) : null;
+
+  for (final t in templates) {
+    if (t.id != id) continue;
+    final rec = t.recurrence;
+    if (rec == null || at == null) return false;
+    return rec.keyListContains(t.recurrenceCompletions, at) ||
+        rec.keyListContains(t.recurrenceExceptions, at);
+  }
+  for (final e in events) {
+    if (e.id == id) return e.isDone;
+  }
+  return false;
+}
+
 /// Keeps the device's scheduled reminders in line with Firestore.
 ///
 /// Reminders used to be scheduled only by the device that created/edited an
@@ -162,13 +196,22 @@ class ReminderSync {
   final Map<int, ReminderSpec> _scheduled = {};
 
   List<ReminderSpec>? _queued;
+  bool Function(String route)? _queuedIsDone;
   bool _clearQueued = false;
   bool _running = false;
 
   /// Requests a sync to [desired]. Calls are serialized; while one runs only
   /// the latest request is kept.
-  Future<void> apply(List<ReminderSpec> desired) {
+  ///
+  /// [isDone] tells, by its route, whether a notification already in the
+  /// tray is about something done (see [isDoneEventRoute]) – such a reminder
+  /// (fired before the event was ticked off) is removed.
+  Future<void> apply(
+    List<ReminderSpec> desired, {
+    bool Function(String route)? isDone,
+  }) {
     _queued = desired;
+    _queuedIsDone = isDone;
     _clearQueued = false;
     return _drain();
   }
@@ -193,8 +236,10 @@ class ReminderSync {
           continue;
         }
         final desired = _queued!;
+        final isDone = _queuedIsDone;
         _queued = null;
-        await _reconcile(desired);
+        _queuedIsDone = null;
+        await _reconcile(desired, isDone);
       }
     } catch (e, st) {
       debugPrint('ReminderSync failed: $e\n$st');
@@ -203,8 +248,23 @@ class ReminderSync {
     }
   }
 
-  Future<void> _reconcile(List<ReminderSpec> desired) async {
+  Future<void> _reconcile(
+      List<ReminderSpec> desired, bool Function(String route)? isDone) async {
     final wanted = {for (final r in desired) r.id: r};
+
+    // Reminders already shown for something done since. Before reading the
+    // pending ones: cancelling by id also cancels a pending reminder sharing
+    // it (a series template's next occurrence), which must then be
+    // rescheduled below.
+    if (isDone != null) {
+      final active = await _notifications.activeNotifications();
+      for (final MapEntry(key: id, value: route) in active.entries) {
+        if (route != null && isDone(route)) {
+          await _notifications.cancelNotification(id);
+          _scheduled.remove(id);
+        }
+      }
+    }
 
     // Pending reminders on the device include ones scheduled directly by the
     // repository; anything not wanted any more is cancelled.
@@ -268,11 +328,18 @@ final reminderSyncProvider = Provider<void>((ref) {
   bool ready(AsyncValue<Object?> v) => v.hasValue && !v.isLoading && !v.hasError;
   if (!ready(templates) || !ready(events) || !ready(pets)) return;
 
-  sync.apply(computeReminders(
-    uid: uid,
-    events: events.value!,
-    templates: templates.value!,
-    pets: pets.value!,
-    now: DateTime.now(),
-  ));
+  sync.apply(
+    computeReminders(
+      uid: uid,
+      events: events.value!,
+      templates: templates.value!,
+      pets: pets.value!,
+      now: DateTime.now(),
+    ),
+    isDone: (route) => isDoneEventRoute(
+      route,
+      events: events.value!,
+      templates: templates.value!,
+    ),
+  );
 });
