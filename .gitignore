@@ -37,7 +37,6 @@ lib/l10n/app_localizations*.dart
 
 # Misc
 *.log
-pubspec.lock
 
 # Firebase emulator logs
 firestore-debug.log
