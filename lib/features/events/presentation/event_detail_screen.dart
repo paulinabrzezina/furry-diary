@@ -490,15 +490,17 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
                                 style: Theme.of(context).textTheme.bodyMedium),
                           ),
 
-                        // Vet visit details – labelled, they are free text
-                        for (final (icon, label, value, isClinic) in [
-                          (Icons.location_on_outlined, l10n.eventFieldClinic, clinicName, true),
+                        // Vet visit details – labelled, they are free text;
+                        // the clinic's name speaks for itself.
+                        for (final (icon, label, value, isClinic) in <(IconData, String?, String?, bool)>[
+                          (Icons.location_on_outlined, null, clinicName, true),
                           // One visit's outcome – not on a fixed series, whose
                           // single document stands for all its visits.
                           if (!e.isTemplate && !e.isVirtual) ...[
                             (Icons.help_outline, l10n.eventFieldVisitReason, e.visitReason, false),
                             (Icons.assignment_outlined, l10n.eventFieldRecommendations, e.recommendations, false),
                             (Icons.medication_outlined, l10n.eventFieldMedicationsGiven, e.medicationsGiven, false),
+                            (Icons.healing_outlined, l10n.eventFieldProceduresPerformed, e.proceduresPerformed, false),
                           ],
                         ])
                           // vet only, like the form – a value left by an
@@ -511,13 +513,15 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(
-                                    label,
-                                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                                        ),
-                                  ),
-                                  const SizedBox(height: 2),
+                                  if (label != null) ...[
+                                    Text(
+                                      label,
+                                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                          ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                  ],
                                   Text(value, style: Theme.of(context).textTheme.bodyMedium),
                                   // The clinic's address and phone (clinic
                                   // database): directions, call.

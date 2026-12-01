@@ -842,7 +842,7 @@ class _EventsTabState extends ConsumerState<_EventsTab> {
                     color: scheme.onSurfaceVariant,
                   ),
                   ...past.map((e) =>
-                      AppEventTile(event: e, showPhoto: false, muted: true)),
+                      AppEventTile(event: e, showPhoto: false, muted: true, showVisitDetails: true)),
                 ],
               ],
             ),

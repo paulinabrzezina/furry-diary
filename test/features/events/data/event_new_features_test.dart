@@ -283,11 +283,13 @@ void main() {
         visitReason: 'Limping',
         recommendations: 'Rest for a week',
         medicationsGiven: 'Metacam',
+        proceduresPerformed: 'Dental cleaning',
       );
       final data = await read(e.id);
       expect(data['visitReason'], 'Limping');
       expect(data['recommendations'], 'Rest for a week');
       expect(data['medicationsGiven'], 'Metacam');
+      expect(data['proceduresPerformed'], 'Dental cleaning');
     });
 
     test('round-trip through Firestore', () async {
@@ -298,6 +300,7 @@ void main() {
         visitReason: 'Limping',
         recommendations: 'Rest',
         medicationsGiven: 'Metacam',
+        proceduresPerformed: 'Dental cleaning',
       );
       final loaded = PetEvent.fromFirestore(await events().doc(e.id).get());
       expect(loaded.visitReason, 'Limping');
@@ -305,6 +308,8 @@ void main() {
       expect(loaded.medicationsGiven, 'Metacam');
       expect(loaded.copyWith(recommendations: null).recommendations, isNull);
       expect(loaded.copyWith().medicationsGiven, 'Metacam');
+      expect(loaded.proceduresPerformed, 'Dental cleaning');
+      expect(loaded.copyWith().proceduresPerformed, 'Dental cleaning');
     });
 
     test('updateEvent writes only the changed detail', () async {

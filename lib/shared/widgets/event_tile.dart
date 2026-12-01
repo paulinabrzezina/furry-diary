@@ -12,6 +12,7 @@ import '../../core/utils/date_utils.dart';
 import '../../core/utils/save_with_timeout.dart';
 import '../../features/events/data/event_repository.dart';
 import '../../features/events/domain/event_model.dart';
+import '../../features/events/domain/event_type.dart';
 import '../../features/pets/data/pet_repository.dart';
 import '../../features/pets/domain/pet_model.dart';
 import '../../l10n/app_localizations.dart';
@@ -28,11 +29,16 @@ class AppEventTile extends ConsumerWidget {
     required this.event,
     this.showPhoto = true,
     this.muted = false,
+    this.showVisitDetails = false,
   });
 
   final PetEvent event;
   final bool showPhoto;
   final bool muted;
+
+  /// A vet visit's medications given and procedures performed below the
+  /// date (the pet's history).
+  final bool showVisitDetails;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -51,6 +57,17 @@ class AppEventTile extends ConsumerWidget {
     final overdueDays = !muted && !event.isDone && !event.isTemplate
         ? AppDateUtils.daysBetween(event.dateTime, now)
         : 0;
+    // Vet only, like the form – a value left after a type change is hidden.
+    final l10n = AppLocalizations.of(context);
+    final visitDetails = showVisitDetails && event.type == EventType.vet
+        ? [
+            (l10n.eventFieldMedicationsGiven, event.medicationsGiven?.trim()),
+            (
+              l10n.eventFieldProceduresPerformed,
+              event.proceduresPerformed?.trim()
+            ),
+          ].where((d) => d.$2 != null && d.$2!.isNotEmpty).toList()
+        : const <(String, String?)>[];
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
@@ -115,6 +132,17 @@ class AppEventTile extends ConsumerWidget {
                               : FontWeight.w500,
                         ),
                       ),
+                      for (final (label, value) in visitDetails) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          '$label: $value',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
                       if (overdueDays > 0) ...[
                         const SizedBox(height: 2),
                         Text(

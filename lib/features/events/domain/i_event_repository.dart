@@ -36,6 +36,7 @@ abstract class IEventRepository {
     String? visitReason,
     String? recommendations,
     String? medicationsGiven,
+    String? proceduresPerformed,
     /// Co-owner responsible for the event (only they get the reminder);
     /// null = everyone.
     String? assigneeId,

@@ -220,6 +220,10 @@ void main() {
       await scrollTo(tester, find.text('Medications given'));
       await tester.enterText(
           find.widgetWithText(TextFormField, 'Medications given'), 'Metacam');
+      await scrollTo(tester, find.text('Procedures performed'));
+      await tester.enterText(
+          find.widgetWithText(TextFormField, 'Procedures performed'),
+          'Dental cleaning');
       // Done, so no reminder (and no permission check) on save.
       await scrollTo(tester, find.text('Already done'));
       await tester.tap(find.text('Already done'));
@@ -230,6 +234,7 @@ void main() {
       expect(saved['visitReason'], 'Limping');
       expect(saved['recommendations'], 'Rest');
       expect(saved['medicationsGiven'], 'Metacam');
+      expect(saved['proceduresPerformed'], 'Dental cleaning');
     });
 
     testWidgets('not saved once the type is no longer a vet visit',
@@ -249,7 +254,8 @@ void main() {
       final stored = _event(
           visitReason: 'Limping',
           recommendations: 'Rest',
-          medicationsGiven: 'Metacam');
+          medicationsGiven: 'Metacam',
+          proceduresPerformed: 'Dental cleaning');
       await open(tester, () => const EventDetailScreen(eventId: 'e1'),
           stored: stored);
       expect(find.text('Reason for the visit'), findsOneWidget);
@@ -258,6 +264,8 @@ void main() {
       expect(find.text('Rest'), findsOneWidget);
       expect(find.text('Medications given'), findsOneWidget);
       expect(find.text('Metacam'), findsOneWidget);
+      expect(find.text('Procedures performed'), findsOneWidget);
+      expect(find.text('Dental cleaning'), findsOneWidget);
     });
   });
 
@@ -318,7 +326,8 @@ void main() {
       final stored = _event().copyWith(clinic: 'Vet Clinic Kowalski');
       await open(tester, () => const EventDetailScreen(eventId: 'e1'),
           stored: stored, clinics: database);
-      expect(find.text('Vet clinic'), findsOneWidget);
+      // No "Vet clinic" label – the name speaks for itself.
+      expect(find.text('Vet clinic'), findsNothing);
       expect(find.text('Vet Clinic Kowalski'), findsOneWidget);
       expect(find.text('ul. Zwycięstwa 10, 44-100 Gliwice'), findsOneWidget);
       expect(find.text('600 100 200'), findsOneWidget);
@@ -418,9 +427,9 @@ void main() {
 
     testWidgets('opens a prefilled new event and saves it separately',
         (tester) async {
-      final stored = _event(
-              visitReason: 'Limping', recommendations: 'Rest', notes: 'Calm')
-          .copyWith(clinic: 'Animal Care');
+      final stored =
+          _event(visitReason: 'Limping', recommendations: 'Rest', notes: 'Calm')
+              .copyWith(clinic: 'Animal Care');
       await open(tester, () => EventFormScreen(initialEvent: stored),
           stored: stored);
       expect(find.text('Edit Event'), findsOneWidget);
@@ -510,6 +519,7 @@ PetEvent _event({
   String? visitReason,
   String? recommendations,
   String? medicationsGiven,
+  String? proceduresPerformed,
   String? notes,
 }) =>
     PetEvent(
@@ -523,5 +533,6 @@ PetEvent _event({
       visitReason: visitReason,
       recommendations: recommendations,
       medicationsGiven: medicationsGiven,
+      proceduresPerformed: proceduresPerformed,
       viewerIds: const ['user-1'],
     );

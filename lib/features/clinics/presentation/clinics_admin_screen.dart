@@ -244,6 +244,9 @@ class _ClinicDialogState extends ConsumerState<_ClinicDialog> {
       content: SizedBox(
         width: double.maxFinite,
         child: SingleChildScrollView(
+          // Room above the first field: the scroll view clips its floating
+          // label otherwise.
+          padding: const EdgeInsets.only(top: 8),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -280,11 +283,10 @@ class _ClinicDialogState extends ConsumerState<_ClinicDialog> {
                     width: 100,
                     child: TextField(
                       controller: _postalCode,
-                      keyboardType: TextInputType.datetime,
-                      inputFormatters: [
-                        FilteringTextInputFormatter.allow(RegExp(r'[0-9-]')),
-                        LengthLimitingTextInputFormatter(6),
-                      ],
+                      // Digits only – the dash goes in by itself (many
+                      // keyboards have none on the numeric layout).
+                      keyboardType: TextInputType.number,
+                      inputFormatters: const [PostalCodeInputFormatter()],
                       decoration: InputDecoration(
                         labelText: l10n.adminClinicFieldPostalCode,
                         floatingLabelBehavior: FloatingLabelBehavior.always,
@@ -331,6 +333,36 @@ class _ClinicDialogState extends ConsumerState<_ClinicDialog> {
               duplicate || !postalOk || !phoneOk ? null : () => _save(l10n),
         ),
       ],
+    );
+  }
+}
+
+/// Polish postal code as it is typed: digits only, at most five, with the
+/// dash after the second one inserted automatically ("441" → "44-1"). The
+/// cursor stays after the same digit.
+class PostalCodeInputFormatter extends TextInputFormatter {
+  const PostalCodeInputFormatter();
+
+  @override
+  TextEditingValue formatEditUpdate(
+      TextEditingValue oldValue, TextEditingValue newValue) {
+    final text = newValue.text;
+    final cursor = newValue.selection.isValid
+        ? newValue.selection.extentOffset.clamp(0, text.length)
+        : text.length;
+    var digits = text.replaceAll(RegExp(r'\D'), '');
+    var digitsBeforeCursor =
+        text.substring(0, cursor).replaceAll(RegExp(r'\D'), '').length;
+    if (digits.length > 5) digits = digits.substring(0, 5);
+    if (digitsBeforeCursor > 5) digitsBeforeCursor = 5;
+    final formatted = digits.length > 2
+        ? '${digits.substring(0, 2)}-${digits.substring(2)}'
+        : digits;
+    final offset =
+        digitsBeforeCursor > 2 ? digitsBeforeCursor + 1 : digitsBeforeCursor;
+    return TextEditingValue(
+      text: formatted,
+      selection: TextSelection.collapsed(offset: offset),
     );
   }
 }

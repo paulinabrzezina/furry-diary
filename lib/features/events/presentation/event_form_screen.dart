@@ -72,6 +72,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
   final _visitReasonCtrl = TextEditingController();
   final _recommendationsCtrl = TextEditingController();
   final _medicationsGivenCtrl = TextEditingController();
+  final _proceduresPerformedCtrl = TextEditingController();
   final _productFocusNode = FocusNode();
 
   /// New event added as already done (at the picked date and time).
@@ -155,10 +156,10 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
 
   bool get _hasVisitDetails => _type == EventType.vet;
 
-  /// Reason, recommendations and medications given describe one visit. A
-  /// fixed series keeps one document for all its visits, so there they
-  /// would show on every past and future occurrence – not offered (the
-  /// clinic, the same for the whole series, is).
+  /// Reason, recommendations, medications given and procedures performed
+  /// describe one visit. A fixed series keeps one document for all its
+  /// visits, so there they would show on every past and future occurrence
+  /// – not offered (the clinic, the same for the whole series, is).
   bool get _hasVisitOutcome =>
       _hasVisitDetails && _recurrence?.type != RecurrenceType.fixed;
 
@@ -245,7 +246,8 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
       product: _hasProduct ? _productCtrl.text : null,
       disease: _hasDisease ? _diseaseCtrl.text : null,
       // The clinic is copied; one visit's outcome (reason, recommendations,
-      // medications given) belongs to the visit that happened, not the copy.
+      // medications given, procedures performed) belongs to the visit that
+      // happened, not the copy.
       clinic: _hasVisitDetails ? _clinicCtrl.text : null,
       assigneeId: _assigneeId,
     );
@@ -320,6 +322,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
     _visitReasonCtrl.text = event.visitReason ?? '';
     _recommendationsCtrl.text = event.recommendations ?? '';
     _medicationsGivenCtrl.text = event.medicationsGiven ?? '';
+    _proceduresPerformedCtrl.text = event.proceduresPerformed ?? '';
     _type = event.type;
     _date = event.dateTime;
     _time = TimeOfDay.fromDateTime(event.dateTime);
@@ -340,6 +343,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
     _visitReasonCtrl.dispose();
     _recommendationsCtrl.dispose();
     _medicationsGivenCtrl.dispose();
+    _proceduresPerformedCtrl.dispose();
     _productFocusNode.dispose();
     _petRowScroll.dispose();
     super.dispose();
@@ -401,6 +405,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
     final visitReason = visitField(_visitReasonCtrl);
     final recommendations = visitField(_recommendationsCtrl);
     final medicationsGiven = visitField(_medicationsGivenCtrl);
+    final proceduresPerformed = visitField(_proceduresPerformedCtrl);
 
     try {
       if (_isEditing) {
@@ -418,6 +423,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
             visitReason: visitReason,
             recommendations: recommendations,
             medicationsGiven: medicationsGiven,
+            proceduresPerformed: proceduresPerformed,
             petId: _selectedPetId,
             assigneeId: _assigneeToSave,
           ), original: _event));
@@ -437,6 +443,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
           visitReason: visitReason,
           recommendations: recommendations,
           medicationsGiven: medicationsGiven,
+          proceduresPerformed: proceduresPerformed,
           assigneeId: _assigneeToSave,
           isDone: markDone,
           doneAt: markDone ? dateTime : null,
@@ -877,6 +884,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
                   (_visitReasonCtrl, l10n.eventFieldVisitReason),
                   (_recommendationsCtrl, l10n.eventFieldRecommendations),
                   (_medicationsGivenCtrl, l10n.eventFieldMedicationsGiven),
+                  (_proceduresPerformedCtrl, l10n.eventFieldProceduresPerformed),
                 ]) ...[
                   TextFormField(
                     controller: ctrl,

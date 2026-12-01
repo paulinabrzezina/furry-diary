@@ -26,6 +26,7 @@ class PetEvent extends Equatable {
     this.visitReason,
     this.recommendations,
     this.medicationsGiven,
+    this.proceduresPerformed,
     this.isTemplate = false,
     this.recurrenceExceptions = const [],
     this.recurrenceCompletions = const [],
@@ -61,10 +62,12 @@ class PetEvent extends Equatable {
   final String? clinic;
 
   /// Vet visit details (only for: vet) – why the pet went, what the vet
-  /// recommended and which medicines were given during the visit.
+  /// recommended, which medicines were given and which procedures were
+  /// performed during the visit.
   final String? visitReason;
   final String? recommendations;
   final String? medicationsGiven;
+  final String? proceduresPerformed;
 
   /// True if this is a recurring series template document (fixed).
   /// Templates are not displayed directly – they generate virtual occurrences.
@@ -121,6 +124,7 @@ class PetEvent extends Equatable {
       visitReason: data['visitReason'] as String?,
       recommendations: data['recommendations'] as String?,
       medicationsGiven: data['medicationsGiven'] as String?,
+      proceduresPerformed: data['proceduresPerformed'] as String?,
       isTemplate: data['isTemplate'] as bool? ?? false,
       recurrenceExceptions: (data['recurrenceExceptions'] as List<dynamic>?)
               ?.cast<String>() ??
@@ -159,6 +163,7 @@ class PetEvent extends Equatable {
         'visitReason': visitReason,
         'recommendations': recommendations,
         'medicationsGiven': medicationsGiven,
+        'proceduresPerformed': proceduresPerformed,
         'isTemplate': isTemplate,
         'recurrenceExceptions': recurrenceExceptions,
         'recurrenceCompletions': recurrenceCompletions,
@@ -192,6 +197,7 @@ class PetEvent extends Equatable {
     Object? visitReason = _sentinel,
     Object? recommendations = _sentinel,
     Object? medicationsGiven = _sentinel,
+    Object? proceduresPerformed = _sentinel,
     Object? templateId = _sentinel,
     List<String>? viewerIds,
     Object? assigneeId = _sentinel,
@@ -230,6 +236,9 @@ class PetEvent extends Equatable {
         medicationsGiven: medicationsGiven == _sentinel
             ? this.medicationsGiven
             : medicationsGiven as String?,
+        proceduresPerformed: proceduresPerformed == _sentinel
+            ? this.proceduresPerformed
+            : proceduresPerformed as String?,
         templateId:
             templateId == _sentinel ? this.templateId : templateId as String?,
         viewerIds: viewerIds ?? this.viewerIds,
@@ -242,7 +251,7 @@ class PetEvent extends Equatable {
         id, userId, petId, title, type, dateTime,
         notes, reminderMinutes, isDone, doneAt, notificationId, recurrence,
         product, disease, clinic, visitReason, recommendations,
-        medicationsGiven, isTemplate, recurrenceExceptions,
+        medicationsGiven, proceduresPerformed, isTemplate, recurrenceExceptions,
         recurrenceCompletions, recurrenceDoneAt, templateId, viewerIds,
         assigneeId,
       ];

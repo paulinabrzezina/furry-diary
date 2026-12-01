@@ -61,7 +61,8 @@ void main() {
     await tester.enterText(
         find.widgetWithText(TextField, 'Clinic name'), 'Animal Care');
     await tester.enterText(
-        find.widgetWithText(TextField, 'Street and number'), 'Zwycięstwa 10');
+        find.widgetWithText(TextField, 'Street and house number'),
+        'Zwycięstwa 10');
     await tester.enterText(find.widgetWithText(TextField, 'Postcode'), '44100');
     await tester.enterText(find.widgetWithText(TextField, 'City'), 'Gliwice');
     await tester.enterText(
@@ -134,6 +135,39 @@ void main() {
         find.widgetWithText(TextField, 'Postcode'), 'a44-1000x');
     await tester.pumpAndSettle();
     expect(find.text('44-100'), findsOneWidget);
+  });
+
+  // The numeric keyboard often has no dash – it goes in by itself.
+  group('PostalCodeInputFormatter', () {
+    const formatter = PostalCodeInputFormatter();
+    TextEditingValue type(String old, String text, [int? cursor]) =>
+        formatter.formatEditUpdate(
+          TextEditingValue(text: old),
+          TextEditingValue(
+            text: text,
+            selection: TextSelection.collapsed(offset: cursor ?? text.length),
+          ),
+        );
+
+    test('inserts the dash after the second digit', () {
+      expect(type('', '4').text, '4');
+      expect(type('4', '44').text, '44');
+      expect(type('44', '441').text, '44-1');
+      expect(type('44-10', '44-100').text, '44-100');
+      expect(type('44-100', '44-1001').text, '44-100');
+      expect(type('', '44100').text, '44-100');
+    });
+
+    test('deleting the digit after the dash drops the dash too', () {
+      expect(type('44-1', '44-').text, '44');
+    });
+
+    test('keeps the cursor after the same digit', () {
+      // "44-100" → digit inserted before "100": "449100" cursor after 9
+      final v = type('44-100', '44-9100', 4);
+      expect(v.text, '44-910');
+      expect(v.selection.extentOffset, 4);
+    });
   });
 
   testWidgets('the name keeps at most 100 characters', (tester) async {

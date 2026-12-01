@@ -75,6 +75,7 @@ describe("reguły /events i /weights – walidacja pól", () => {
         const visit = {
           clinic: "Vet Clinic", visitReason: "Limping",
           recommendations: "Rest", medicationsGiven: null,
+          proceduresPerformed: "Dental cleaning",
         };
         await assertSucceeds(
           setDoc(doc(db("alice"), "events/e1"), eventDoc(visit)),

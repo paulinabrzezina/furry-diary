@@ -321,6 +321,7 @@ class EventRepository implements IEventRepository {
     String? visitReason,
     String? recommendations,
     String? medicationsGiven,
+    String? proceduresPerformed,
     String? assigneeId,
     bool isDone = false,
     DateTime? doneAt,
@@ -401,6 +402,7 @@ class EventRepository implements IEventRepository {
       visitReason: visitReason,
       recommendations: recommendations,
       medicationsGiven: medicationsGiven,
+      proceduresPerformed: proceduresPerformed,
       isTemplate: isTemplate,
       isDone: doneTime != null && !isTemplate,
       doneAt: isTemplate ? null : doneTime,
@@ -530,7 +532,8 @@ class EventRepository implements IEventRepository {
       // …but starting on another date: the done visit is no occurrence of
       // the new series, so it would vanish from history – it stays as a done
       // one-off event that belongs to the series (deleted with it). So does a
-      // visit with its outcome (reason, recommendations, medications) on the
+      // visit with its outcome (reason, recommendations, medications,
+      // procedures) on the
       // same date – a fixed series has no place for one visit's outcome;
       // that occurrence is then skipped, so the visit doesn't show twice.
       final audience = await _audienceFor(stored.petId, stored.assigneeId,
@@ -550,6 +553,7 @@ class EventRepository implements IEventRepository {
         visitReason: stored.visitReason,
         recommendations: stored.recommendations,
         medicationsGiven: stored.medicationsGiven,
+        proceduresPerformed: stored.proceduresPerformed,
         isDone: true,
         doneAt: stored.doneAt ?? stored.dateTime,
         viewerIds: audience.viewerIds,
@@ -720,6 +724,7 @@ class EventRepository implements IEventRepository {
         visitReason: template.visitReason,
         recommendations: template.recommendations,
         medicationsGiven: template.medicationsGiven,
+        proceduresPerformed: template.proceduresPerformed,
         isDone: true,
         doneAt: template.recurrenceDoneAt[key] ?? dt,
         viewerIds: audience.viewerIds,
@@ -853,9 +858,15 @@ class EventRepository implements IEventRepository {
 
   /// Event fields edited in the event form.
   /// Whether [e] has one visit's outcome (reason, recommendations,
-  /// medications given) – something a fixed series can't hold.
+  /// medications given, procedures performed) – something a fixed series
+  /// can't hold.
   static bool _hasVisitOutcome(PetEvent e) =>
-      [e.visitReason, e.recommendations, e.medicationsGiven]
+      [
+        e.visitReason,
+        e.recommendations,
+        e.medicationsGiven,
+        e.proceduresPerformed,
+      ]
           .any((v) => v != null && v.isNotEmpty);
 
   static const _formFields = [
@@ -867,6 +878,7 @@ class EventRepository implements IEventRepository {
     'visitReason',
     'recommendations',
     'medicationsGiven',
+    'proceduresPerformed',
     'assigneeId',
   ];
 

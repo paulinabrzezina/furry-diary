@@ -121,7 +121,8 @@ service cloud.firestore {
           && optionalString(data, 'clinic')
           && optionalString(data, 'visitReason')
           && optionalString(data, 'recommendations')
-          && optionalString(data, 'medicationsGiven');
+          && optionalString(data, 'medicationsGiven')
+          && optionalString(data, 'proceduresPerformed');
       }
 
       // The person responsible for the event (only they get its reminder and
