@@ -22,6 +22,10 @@ class PetEvent extends Equatable {
     this.recurrence,
     this.product,
     this.disease,
+    this.clinic,
+    this.visitReason,
+    this.recommendations,
+    this.medicationsGiven,
     this.isTemplate = false,
     this.recurrenceExceptions = const [],
     this.recurrenceCompletions = const [],
@@ -51,6 +55,16 @@ class PetEvent extends Equatable {
 
   /// Disease (only for: vaccination).
   final String? disease;
+
+  /// Vet clinic (only for: vet). Remembered on the user's profile
+  /// (`vetClinics`) and suggested in later visits.
+  final String? clinic;
+
+  /// Vet visit details (only for: vet) – why the pet went, what the vet
+  /// recommended and which medicines were given during the visit.
+  final String? visitReason;
+  final String? recommendations;
+  final String? medicationsGiven;
 
   /// True if this is a recurring series template document (fixed).
   /// Templates are not displayed directly – they generate virtual occurrences.
@@ -103,6 +117,10 @@ class PetEvent extends Equatable {
       recurrence: rec != null ? RecurrenceConfig.fromMap(rec) : null,
       product: data['product'] as String?,
       disease: data['disease'] as String?,
+      clinic: data['clinic'] as String?,
+      visitReason: data['visitReason'] as String?,
+      recommendations: data['recommendations'] as String?,
+      medicationsGiven: data['medicationsGiven'] as String?,
       isTemplate: data['isTemplate'] as bool? ?? false,
       recurrenceExceptions: (data['recurrenceExceptions'] as List<dynamic>?)
               ?.cast<String>() ??
@@ -137,6 +155,10 @@ class PetEvent extends Equatable {
         'recurrence': recurrence?.toMap(),
         'product': product,
         'disease': disease,
+        'clinic': clinic,
+        'visitReason': visitReason,
+        'recommendations': recommendations,
+        'medicationsGiven': medicationsGiven,
         'isTemplate': isTemplate,
         'recurrenceExceptions': recurrenceExceptions,
         'recurrenceCompletions': recurrenceCompletions,
@@ -166,6 +188,10 @@ class PetEvent extends Equatable {
     Object? recurrence = _sentinel,
     Object? product = _sentinel,
     Object? disease = _sentinel,
+    Object? clinic = _sentinel,
+    Object? visitReason = _sentinel,
+    Object? recommendations = _sentinel,
+    Object? medicationsGiven = _sentinel,
     Object? templateId = _sentinel,
     List<String>? viewerIds,
     Object? assigneeId = _sentinel,
@@ -194,6 +220,16 @@ class PetEvent extends Equatable {
             : recurrence as RecurrenceConfig?,
         product: product == _sentinel ? this.product : product as String?,
         disease: disease == _sentinel ? this.disease : disease as String?,
+        clinic: clinic == _sentinel ? this.clinic : clinic as String?,
+        visitReason: visitReason == _sentinel
+            ? this.visitReason
+            : visitReason as String?,
+        recommendations: recommendations == _sentinel
+            ? this.recommendations
+            : recommendations as String?,
+        medicationsGiven: medicationsGiven == _sentinel
+            ? this.medicationsGiven
+            : medicationsGiven as String?,
         templateId:
             templateId == _sentinel ? this.templateId : templateId as String?,
         viewerIds: viewerIds ?? this.viewerIds,
@@ -205,7 +241,8 @@ class PetEvent extends Equatable {
   List<Object?> get props => [
         id, userId, petId, title, type, dateTime,
         notes, reminderMinutes, isDone, doneAt, notificationId, recurrence,
-        product, disease, isTemplate, recurrenceExceptions,
+        product, disease, clinic, visitReason, recommendations,
+        medicationsGiven, isTemplate, recurrenceExceptions,
         recurrenceCompletions, recurrenceDoneAt, templateId, viewerIds,
         assigneeId,
       ];

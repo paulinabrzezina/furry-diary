@@ -12,6 +12,7 @@ import '../../features/events/data/event_repository.dart';
 import '../../features/pets/data/pet_repository.dart';
 import '../../features/admin/presentation/admin_screen.dart';
 import '../../features/admin/presentation/products_admin_screen.dart';
+import '../../features/clinics/presentation/clinics_admin_screen.dart';
 import '../../features/auth/presentation/login_screen.dart';
 import '../../features/auth/presentation/verify_email_screen.dart';
 import '../../features/onboarding/presentation/onboarding_screen.dart';
@@ -50,6 +51,7 @@ abstract final class AppRoutes {
   static const settings = '/settings';
   static const admin = '/admin';
   static const adminProducts = '/admin/products';
+  static const adminClinics = '/admin/clinics';
   static const splash = '/splash';
 }
 
@@ -283,6 +285,10 @@ GoRouter appRouter(AppRouterRef ref) {
         path: AppRoutes.adminProducts,
         pageBuilder: (_, state) => _slidePage(state.pageKey, const ProductsAdminScreen()),
       ),
+      GoRoute(
+        path: AppRoutes.adminClinics,
+        pageBuilder: (_, state) => _slidePage(state.pageKey, const ClinicsAdminScreen()),
+      ),
 
       // Pets (outside the shell)
       GoRoute(
@@ -315,6 +321,8 @@ GoRouter appRouter(AppRouterRef ref) {
         pageBuilder: (_, state) => _slidePage(
           state.pageKey,
           EventFormScreen(
+            // "Copy event" passes the event to copy.
+            copyFrom: state.extra is PetEvent ? state.extra as PetEvent : null,
             preselectedPetId: state.uri.queryParameters['petId'],
             preselectedDate: AppDateUtils.parseUrlDate(state.uri.queryParameters['date']),
           ),

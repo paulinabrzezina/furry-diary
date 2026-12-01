@@ -8,6 +8,11 @@ service cloud.firestore {
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
     }
 
+    // A text field the app reads as `String?`: missing, null or a string.
+    function optionalString(data, field) {
+      return data.get(field, null) == null || data[field] is string;
+    }
+
     // Lista właścicieli zwierzaka (źródło prawdy o dostępie do jego danych)
     function petOwners(petId) {
       return get(/databases/$(database)/documents/pets/$(petId)).data.ownerIds;
@@ -112,7 +117,11 @@ service cloud.firestore {
           && data.dateTime is timestamp
           && data.get('isTemplate', false) is bool
           && data.get('isDone', false) is bool
-          && (data.get('type', null) == null || data.type is string);
+          && (data.get('type', null) == null || data.type is string)
+          && optionalString(data, 'clinic')
+          && optionalString(data, 'visitReason')
+          && optionalString(data, 'recommendations')
+          && optionalString(data, 'medicationsGiven');
       }
 
       // The person responsible for the event (only they get its reminder and
@@ -319,6 +328,20 @@ service cloud.firestore {
     match /products/{productId} {
       allow read: if request.auth != null;
       allow write: if isAdmin();
+    }
+
+    // Vet clinic database (suggested in vet visits) – everyone signed in
+    // reads, only an admin writes. Fields the app casts are validated.
+    match /clinics/{clinicId} {
+      allow read: if request.auth != null;
+      allow write: if isAdmin()
+        && request.resource.data.name is string
+        && request.resource.data.name.size() <= 100
+        && optionalString(request.resource.data, 'street')
+        && optionalString(request.resource.data, 'postalCode')
+        && optionalString(request.resource.data, 'city')
+        && optionalString(request.resource.data, 'phone');
+      allow delete: if isAdmin();
     }
 
     // Konfiguracja aplikacji (polityka prywatności, min. wersja) — wszyscy czytają, tylko admin pisze

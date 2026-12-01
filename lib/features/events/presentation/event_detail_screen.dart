@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/providers/auth_provider.dart';
 import '../../../core/router/app_router.dart';
@@ -14,9 +15,15 @@ import '../../../shared/widgets/dialog_actions.dart';
 import '../../../shared/widgets/gradient_app_bar.dart';
 import '../../../shared/widgets/gradient_button.dart';
 import '../../../shared/widgets/pet_avatar.dart';
+import '../../../shared/widgets/time_picker.dart';
 import '../data/event_providers.dart';
 import '../data/event_repository.dart';
 import '../domain/event_model.dart';
+import '../domain/event_type.dart';
+import '../../clinics/data/clinic_repository.dart';
+import '../../clinics/domain/clinic_address.dart';
+import '../../clinics/domain/vet_clinic.dart';
+import '../../products/domain/product_entry.dart';
 import '../domain/recurrence_config.dart';
 import '../../pets/data/pet_providers.dart';
 import 'assignee_label.dart';
@@ -96,10 +103,9 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
       lastDate: now,
     );
     if (date == null || !mounted) return null;
-    final time = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay.fromDateTime(start),
-    );
+    // The same wheel as the event form (was the Material clock dialog).
+    final time =
+        await showWheelTimePicker(context, TimeOfDay.fromDateTime(start));
     if (time == null || !mounted) return null;
     final picked =
         DateTime(date.year, date.month, date.day, time.hour, time.minute);
@@ -349,6 +355,19 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
     // assigned across multiple if/else branches.
     final e = resolved;
 
+    // The clinic's address and phone from the admin clinic database
+    // (suggestions show names only).
+    final clinicName = e.clinic;
+    final clinic = clinicName == null || e.type != EventType.vet
+        ? null
+        : (ref.watch(vetClinicsProvider).valueOrNull ?? const <VetClinic>[])
+            .where((p) =>
+                normalizeProductName(p.name) ==
+                normalizeProductName(clinicName))
+            .firstOrNull;
+    final hasContact = clinic != null &&
+        (clinic.address != null || (clinic.phone?.isNotEmpty ?? false));
+
     final l10n = AppLocalizations.of(context);
     final pet = e.petId != null
         ? ref.watch(eventPetProvider(e.petId!)).valueOrNull
@@ -471,7 +490,44 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
                                 style: Theme.of(context).textTheme.bodyMedium),
                           ),
 
-                        // Notatki
+                        // Vet visit details – labelled, they are free text
+                        for (final (icon, label, value, isClinic) in [
+                          (Icons.location_on_outlined, l10n.eventFieldClinic, clinicName, true),
+                          // One visit's outcome – not on a fixed series, whose
+                          // single document stands for all its visits.
+                          if (!e.isTemplate && !e.isVirtual) ...[
+                            (Icons.help_outline, l10n.eventFieldVisitReason, e.visitReason, false),
+                            (Icons.assignment_outlined, l10n.eventFieldRecommendations, e.recommendations, false),
+                            (Icons.medication_outlined, l10n.eventFieldMedicationsGiven, e.medicationsGiven, false),
+                          ],
+                        ])
+                          // vet only, like the form – a value left by an
+                          // older version after a type change can't be edited
+                          if (e.type == EventType.vet &&
+                              value != null &&
+                              value.isNotEmpty)
+                            _DetailRow(
+                              icon: Icon(icon, size: 18, color: Theme.of(context).colorScheme.secondary),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    label,
+                                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                        ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(value, style: Theme.of(context).textTheme.bodyMedium),
+                                  // The clinic's address and phone (clinic
+                                  // database): directions, call.
+                                  if (isClinic && hasContact)
+                                    _ClinicContactInfo(clinic: clinic),
+                                ],
+                              ),
+                            ),
+
+                        // Notes
                         if (e.notes != null && e.notes!.isNotEmpty)
                           _DetailRow(
                             icon: Icon(Icons.notes_outlined, size: 18, color: Theme.of(context).colorScheme.secondary),
@@ -506,7 +562,7 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
                             ),
                           ),
 
-                        // Powtarzanie
+                        // Recurrence
                         if (e.recurrence != null)
                           _DetailRow(
                             icon: Icon(Icons.repeat, size: 18, color: Theme.of(context).colorScheme.secondary),
@@ -540,7 +596,7 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
             ),
             const SizedBox(height: 16),
 
-            // Przycisk done/undone
+            // Done / undone button
             if (e.isDone)
               OutlinedButton.icon(
                 onPressed: _togglingDone ? null : () => _toggleDone(e),
@@ -584,6 +640,88 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Google Maps directions to [address] (the Maps app if installed, else the
+/// browser) – the URL form needs no API key.
+Uri directionsUri(String address) => Uri.https('www.google.com', '/maps/dir/', {
+      'api': '1',
+      'destination': address,
+    });
+
+/// The clinic's address and phone from the clinic database, as plain text
+/// like the other details, with small pill buttons: route in Google Maps,
+/// call.
+class _ClinicContactInfo extends StatelessWidget {
+  const _ClinicContactInfo({required this.clinic});
+
+  final VetClinic clinic;
+
+  Future<void> _launch(BuildContext context, Uri uri, String reason) async {
+    final l10n = AppLocalizations.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    var opened = false;
+    try {
+      opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (e, st) {
+      reportError(e, st, reason);
+    }
+    if (!opened) {
+      messenger.showSnackBar(SnackBar(
+        content: Text(l10n.commonError),
+        behavior: SnackBarBehavior.floating,
+      ));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context);
+    final address = clinic.address;
+    final phone = clinic.phone;
+    final secondary = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    final buttonStyle = OutlinedButton.styleFrom(
+      visualDensity: VisualDensity.compact,
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      side: BorderSide(color: AppColors.of(context).outlineSoft),
+      textStyle:
+          theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 2),
+        if (address != null) Text(address, style: secondary),
+        if (phone != null && phone.isNotEmpty) Text(phone, style: secondary),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            if (address != null)
+              OutlinedButton.icon(
+                onPressed: () => _launch(context, directionsUri(address),
+                    'opening clinic directions failed'),
+                icon: const Icon(Icons.directions_outlined, size: 18),
+                label: Text(l10n.eventClinicDirections),
+                style: buttonStyle,
+              ),
+            if (phone != null && phone.isNotEmpty)
+              OutlinedButton.icon(
+                onPressed: () => _launch(
+                    context, phoneUri(phone), 'calling the clinic failed'),
+                icon: const Icon(Icons.phone_outlined, size: 18),
+                label: Text(l10n.eventClinicCall),
+                style: buttonStyle,
+              ),
+          ],
+        ),
+      ],
     );
   }
 }

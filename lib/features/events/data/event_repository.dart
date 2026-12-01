@@ -280,6 +280,32 @@ class EventRepository implements IEventRepository {
       .snapshots()
       .map((doc) => doc.exists ? PetEvent.fromFirestore(doc) : null);
 
+  /// Profile field with the user's vet clinics (suggested in the form).
+  static const _vetClinicsField = 'vetClinics';
+
+  @override
+  Stream<List<String>> watchVetClinics() => _firestore
+      .collection(AppConstants.usersCollection)
+      .doc(_userId)
+      .snapshots()
+      .map((doc) =>
+          (doc.data()?[_vetClinicsField] as List<dynamic>?)
+              ?.whereType<String>()
+              .toList() ??
+          const []);
+
+  /// Adds [clinic] to the user's remembered clinics in the [batch] that saves
+  /// the event – remembered only if the save goes through, and queued with
+  /// it offline.
+  void _rememberClinic(WriteBatch batch, String? clinic, EventType type) {
+    if (clinic == null || clinic.isEmpty || type != EventType.vet) return;
+    batch.set(
+      _firestore.collection(AppConstants.usersCollection).doc(_userId),
+      {_vetClinicsField: FieldValue.arrayUnion([clinic])},
+      SetOptions(merge: true),
+    );
+  }
+
   @override
   Future<PetEvent> addEvent({
     String? petId,
@@ -291,11 +317,20 @@ class EventRepository implements IEventRepository {
     RecurrenceConfig? recurrence,
     String? product,
     String? disease,
+    String? clinic,
+    String? visitReason,
+    String? recommendations,
+    String? medicationsGiven,
     String? assigneeId,
+    bool isDone = false,
+    DateTime? doneAt,
     // Preset document id – markAsDone links the next occurrence before creating it.
     String? id,
     // markAsDone: the next occurrence keeps the assignee, nobody assigned it.
     bool inheritedAssignee = false,
+    // False for occurrences the repository creates itself (ticking a
+    // co-owner's visit must not add their clinic to my suggestions).
+    bool rememberClinic = true,
   }) async {
     id ??= _uuid.v4();
 
@@ -305,8 +340,26 @@ class EventRepository implements IEventRepository {
     final audience = await _audienceFor(petId, assigneeId);
     final remindsMe = _remindsMe(audience.assigneeId);
 
+    // Added already done: a one-off / afterDone event is done itself, a fixed
+    // series has its first occurrence (the template's date) completed.
+    final doneTime = isDone ? (doneAt ?? dateTime) : null;
+    final firstKey = isTemplate && doneTime != null
+        ? recurrence.occurrenceKey(dateTime)
+        : null;
+    // afterDone: the next occurrence counts from the completion, like ticking.
+    final nextDateTime = !isTemplate &&
+            doneTime != null &&
+            recurrence?.type == RecurrenceType.afterDone
+        ? recurrence!.nextDate(doneTime)
+        : null;
+    final nextId = nextDateTime != null && !recurrence!.isAfterEnd(nextDateTime)
+        ? _uuid.v4()
+        : null;
+
     int? notificationId;
-    if (isTemplate) {
+    if (doneTime != null && !isTemplate) {
+      // Done – nothing to remind of (ReminderSync skips done events too).
+    } else if (isTemplate) {
       // Notification for the template → schedule for the first upcoming occurrence
       final firstOccurrence = recurrence.nextOccurrenceFrom(
         templateDateTime: dateTime,
@@ -344,18 +397,67 @@ class EventRepository implements IEventRepository {
       recurrence: recurrence,
       product: product,
       disease: disease,
+      clinic: clinic,
+      visitReason: visitReason,
+      recommendations: recommendations,
+      medicationsGiven: medicationsGiven,
       isTemplate: isTemplate,
+      isDone: doneTime != null && !isTemplate,
+      doneAt: isTemplate ? null : doneTime,
+      recurrenceCompletions: firstKey != null ? [firstKey] : const [],
+      recurrenceDoneAt: firstKey != null ? {firstKey: doneTime!} : const {},
       viewerIds: audience.viewerIds,
       assigneeId: audience.assigneeId,
     );
 
-    await _collection.doc(id).set({
-      ...event.toFirestore(),
-      // Someone picked the assignee – onEventCreated tells them "a task was
-      // assigned to you". The next occurrence of an after-done series only
-      // inherits it (no assignedBy) and is announced as a new event.
-      if (event.assigneeId != null && !inheritedAssignee) 'assignedBy': _userId,
-    });
+    final batch = _firestore.batch()
+      ..set(_collection.doc(id), {
+        ...event.toFirestore(),
+        // Someone picked the assignee – onEventCreated tells them "a task was
+        // assigned to you". The next occurrence of an after-done series only
+        // inherits it (no assignedBy) and is announced as a new event.
+        if (event.assigneeId != null && !inheritedAssignee)
+          'assignedBy': _userId,
+        // Linked like a ticked one, so un-ticking removes the next occurrence.
+        if (nextId != null) _nextOccurrenceField: nextId,
+      });
+    if (rememberClinic) _rememberClinic(batch, clinic, type);
+    // Not awaited before the next occurrence's write: offline the server ack
+    // never comes, and the next occurrence would never be queued. Marked as
+    // handled at once – a rejection while the next occurrence is being
+    // written must not surface as an uncaught error; it is awaited below.
+    final write = batch.commit()..ignore();
+    if (nextId != null) {
+      try {
+        await addEvent(
+          id: nextId,
+          petId: petId,
+          title: title,
+          type: type,
+          dateTime: nextDateTime!,
+          notes: notes,
+          reminderMinutes: reminderMinutes,
+          recurrence: recurrence,
+          product: product,
+          disease: disease,
+          // Most likely the same clinic again; the visit details belong to
+          // the visit that happened, not the next.
+          clinic: clinic,
+          assigneeId: audience.assigneeId,
+          // The done event isn't announced (it's done), so the assignee
+          // picked here hears about it from the next occurrence.
+          inheritedAssignee: inheritedAssignee,
+          rememberClinic: false,
+        );
+      } catch (e, st) {
+        // Best-effort: the done event is saved either way. Failing the save
+        // here made the user save again – a second done event. A link to a
+        // next occurrence that was never created is dropped by markAsUndone
+        // like one deleted since.
+        reportError(e, st, 'creating the next occurrence failed');
+      }
+    }
+    await write;
     return event;
   }
 
@@ -412,7 +514,8 @@ class EventRepository implements IEventRepository {
     } else if (becomesSeries &&
         stored != null &&
         stored.isDone &&
-        updated.dateTime == stored.dateTime) {
+        updated.dateTime == stored.dateTime &&
+        !_hasVisitOutcome(stored)) {
       // A done one-off / afterDone event turned into a fixed series: its
       // date is the first occurrence and must stay done, not overdue.
       final key = rec.occurrenceKey(stored.dateTime);
@@ -426,7 +529,10 @@ class EventRepository implements IEventRepository {
     } else if (becomesSeries && stored != null && stored.isDone) {
       // …but starting on another date: the done visit is no occurrence of
       // the new series, so it would vanish from history – it stays as a done
-      // one-off event that belongs to the series (deleted with it).
+      // one-off event that belongs to the series (deleted with it). So does a
+      // visit with its outcome (reason, recommendations, medications) on the
+      // same date – a fixed series has no place for one visit's outcome;
+      // that occurrence is then skipped, so the visit doesn't show twice.
       final audience = await _audienceFor(stored.petId, stored.assigneeId,
           ownersOf: ownersOf);
       final done = PetEvent(
@@ -440,6 +546,10 @@ class EventRepository implements IEventRepository {
         notes: stored.notes,
         product: stored.product,
         disease: stored.disease,
+        clinic: stored.clinic,
+        visitReason: stored.visitReason,
+        recommendations: stored.recommendations,
+        medicationsGiven: stored.medicationsGiven,
         isDone: true,
         doneAt: stored.doneAt ?? stored.dateTime,
         viewerIds: audience.viewerIds,
@@ -451,6 +561,10 @@ class EventRepository implements IEventRepository {
         'doneAt': null,
         '$_historyField.${done.id}': Timestamp.fromDate(done.dateTime),
       });
+      if (updated.dateTime == stored.dateTime) {
+        seriesChanges['recurrenceExceptions'] =
+            FieldValue.arrayUnion([rec.occurrenceKey(stored.dateTime)]);
+      }
     } else if (shouldBeTemplate && stored != null && stored.isTemplate) {
       // Only a time or rule picked in the form changes the series. A form
       // opened before a co-owner changed it still holds the old values –
@@ -553,6 +667,9 @@ class EventRepository implements IEventRepository {
     if (seriesRemovals.isNotEmpty) {
       batch.update(_collection.doc(event.id), seriesRemovals);
     }
+    if (changes.containsKey('clinic') || changes.containsKey('type')) {
+      _rememberClinic(batch, updated.clinic, updated.type);
+    }
     batch.update(_collection.doc(event.id), changes);
     await batch.commit();
   }
@@ -597,6 +714,12 @@ class EventRepository implements IEventRepository {
         notes: updated.notes,
         product: updated.product,
         disease: updated.disease,
+        clinic: updated.clinic,
+        // One visit's outcome comes from the series (a fixed series has
+        // none) – not from the edit, which describes the event from now on.
+        visitReason: template.visitReason,
+        recommendations: template.recommendations,
+        medicationsGiven: template.medicationsGiven,
         isDone: true,
         doneAt: template.recurrenceDoneAt[key] ?? dt,
         viewerIds: audience.viewerIds,
@@ -729,9 +852,22 @@ class EventRepository implements IEventRepository {
   }
 
   /// Event fields edited in the event form.
+  /// Whether [e] has one visit's outcome (reason, recommendations,
+  /// medications given) – something a fixed series can't hold.
+  static bool _hasVisitOutcome(PetEvent e) =>
+      [e.visitReason, e.recommendations, e.medicationsGiven]
+          .any((v) => v != null && v.isNotEmpty);
+
   static const _formFields = [
     'petId', 'title', 'type', 'dateTime', 'notes', 'reminderMinutes',
-    'recurrence', 'product', 'disease', 'assigneeId',
+    'recurrence',
+    'product',
+    'disease',
+    'clinic',
+    'visitReason',
+    'recommendations',
+    'medicationsGiven',
+    'assigneeId',
   ];
 
   /// Marks an event as done.
@@ -817,6 +953,8 @@ class EventRepository implements IEventRepository {
       recurrence: rec,
       product: event.product,
       disease: event.disease,
+      clinic: event.clinic,
+      rememberClinic: false,
       assigneeId: assigneeId,
       inheritedAssignee: true,
     );

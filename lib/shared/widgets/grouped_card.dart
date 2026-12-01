@@ -55,6 +55,7 @@ class GroupRow extends StatelessWidget {
     super.key,
     required this.title,
     this.subtitle,
+    this.subtitleMaxLines = 1,
     this.icon,
     this.leading,
     this.trailing,
@@ -63,6 +64,9 @@ class GroupRow extends StatelessWidget {
 
   final String title;
   final String? subtitle;
+
+  /// Lines of [subtitle] before it is cut off (e.g. an address and a phone).
+  final int subtitleMaxLines;
   final IconData? icon;
 
   /// Replaces [icon] when a custom leading widget is needed.
@@ -110,7 +114,7 @@ class GroupRow extends StatelessWidget {
                     const SizedBox(height: 2),
                     Text(
                       subtitle!,
-                      maxLines: 1,
+                      maxLines: subtitleMaxLines,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall
                           ?.copyWith(color: scheme.onSurfaceVariant),

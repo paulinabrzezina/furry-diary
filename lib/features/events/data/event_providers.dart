@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/providers/auth_provider.dart';
 import '../../pets/data/pet_repository.dart';
 import '../../pets/domain/pet_model.dart';
 import '../domain/event_model.dart';
@@ -31,4 +32,13 @@ final recentEventsProvider =
       ..sort((a, b) => b.dateTime.compareTo(a.dateTime));
     return list.take(200).toList();
   });
+});
+
+/// Vet clinics the user saved visits with (profile `vetClinics`) – suggested
+/// in the event form together with the admin clinic database.
+final rememberedVetClinicsProvider =
+    StreamProvider.autoDispose<List<String>>((ref) {
+  final user = ref.watch(authUserProvider).valueOrNull;
+  if (user == null) return Stream.value(const []);
+  return ref.watch(eventRepositoryProvider).watchVetClinics();
 });

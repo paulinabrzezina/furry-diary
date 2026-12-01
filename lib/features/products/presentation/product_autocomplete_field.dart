@@ -8,7 +8,14 @@ class ProductAutocompleteField extends StatelessWidget {
     required this.label,
     required this.productMap,
     required this.onSelected,
+    this.showAllWhenEmpty = false,
+    this.textCapitalization = TextCapitalization.none,
   });
+
+  /// List every option as soon as the field is focused (e.g. the user's few
+  /// vet clinics), not only once something is typed.
+  final bool showAllWhenEmpty;
+  final TextCapitalization textCapitalization;
 
   final TextEditingController controller;
   final FocusNode focusNode;
@@ -26,7 +33,9 @@ class ProductAutocompleteField extends StatelessWidget {
       textEditingController: controller,
       focusNode: focusNode,
       optionsBuilder: (textEditingValue) {
-        if (textEditingValue.text.isEmpty) return const [];
+        if (textEditingValue.text.isEmpty) {
+          return showAllWhenEmpty ? options : const [];
+        }
         final query = textEditingValue.text.toLowerCase();
         return options.where((o) => o.toLowerCase().contains(query)).toList();
       },
@@ -39,6 +48,10 @@ class ProductAutocompleteField extends StatelessWidget {
           controller: ctrl,
           focusNode: fn,
           maxLength: 100,
+          textCapitalization: textCapitalization,
+          // Scroll the form so the suggestions (up to 220 px below the
+          // field) stay above the keyboard – they were hidden behind it.
+          scrollPadding: const EdgeInsets.fromLTRB(20, 20, 20, 260),
           decoration: InputDecoration(labelText: label, counterText: ''),
           onFieldSubmitted: (_) => onFieldSubmitted(),
         );

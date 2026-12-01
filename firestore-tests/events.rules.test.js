@@ -69,6 +69,26 @@ describe("reguły /events i /weights – walidacja pól", () => {
         );
       });
 
+  test("vet visit fields: strings or null OK, other types rejected",
+      async () => {
+        await seed("pets/p1", petSolo);
+        const visit = {
+          clinic: "Vet Clinic", visitReason: "Limping",
+          recommendations: "Rest", medicationsGiven: null,
+        };
+        await assertSucceeds(
+          setDoc(doc(db("alice"), "events/e1"), eventDoc(visit)),
+        );
+        for (const field of Object.keys(visit)) {
+          await assertFails(
+            setDoc(doc(db("alice"), "events/e2"), eventDoc({[field]: 5})),
+          );
+          await assertFails(updateDoc(doc(db("alice"), "events/e1"), {
+            [field]: ["x"],
+          }));
+        }
+      });
+
   test("współwłaściciel tworzy wydarzenie wspólnego zwierzaka", async () => {
     await seed("pets/p1", petShared);
     await assertSucceeds(

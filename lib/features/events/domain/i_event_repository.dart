@@ -18,6 +18,9 @@ abstract class IEventRepository {
 
   Stream<PetEvent?> watchEvent(String id);
 
+  /// Vet clinics the user has saved visits with (profile `vetClinics`).
+  Stream<List<String>> watchVetClinics();
+
   Future<PetEvent> addEvent({
     String? petId,
     required String title,
@@ -28,9 +31,19 @@ abstract class IEventRepository {
     RecurrenceConfig? recurrence,
     String? product,
     String? disease,
+    /// Vet clinic – also remembered for later visits ([watchVetClinics]).
+    String? clinic,
+    String? visitReason,
+    String? recommendations,
+    String? medicationsGiven,
     /// Co-owner responsible for the event (only they get the reminder);
     /// null = everyone.
     String? assigneeId,
+    /// Added already done (e.g. a visit recorded afterwards) at [doneAt]
+    /// (default: [dateTime]). For a fixed series its first occurrence is
+    /// done; an afterDone series gets its next occurrence right away.
+    bool isDone = false,
+    DateTime? doneAt,
   });
 
   /// [original] – the event as the form loaded it; only fields changed

@@ -60,6 +60,12 @@ class AdminScreen extends ConsumerWidget {
                 subtitle: l10n.adminProductsSubtitle,
                 onTap: () => context.push(AppRoutes.adminProducts),
               ),
+              GroupRow(
+                icon: Icons.local_hospital_outlined,
+                title: l10n.adminClinicsTitle,
+                subtitle: l10n.adminClinicsSubtitle,
+                onTap: () => context.push(AppRoutes.adminClinics),
+              ),
             ]),
 
             SectionLabel(l10n.adminPrivacyPolicySection),

@@ -1,4 +1,3 @@
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -7,6 +6,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/providers/auth_provider.dart';
+import '../../../core/router/app_router.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/services/error_reporter.dart';
 import '../../../core/utils/network_error.dart';
@@ -15,6 +15,8 @@ import '../../../core/utils/save_with_timeout.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../products/data/product_repository.dart';
 import '../../products/domain/product_entry.dart';
+import '../../clinics/data/clinic_repository.dart';
+import '../../clinics/domain/vet_clinic.dart';
 import '../../products/presentation/product_autocomplete_field.dart';
 import '../data/event_providers.dart';
 import '../data/event_repository.dart';
@@ -26,6 +28,7 @@ import '../../../shared/widgets/dialog_actions.dart';
 import '../../../shared/widgets/gradient_app_bar.dart';
 import '../../../shared/widgets/gradient_button.dart';
 import '../../../shared/widgets/pet_cards.dart';
+import '../../../shared/widgets/time_picker.dart';
 import '../../pets/data/pet_providers.dart';
 import '../../pets/domain/pet_model.dart';
 import 'assignee_label.dart';
@@ -38,10 +41,15 @@ class EventFormScreen extends ConsumerStatefulWidget {
     this.preselectedPetId,
     this.preselectedDate,
     this.occurrenceAt,
+    this.copyFrom,
   });
 
   /// Passed when editing – data immediately available, without loading from Firestore.
   final PetEvent? initialEvent;
+
+  /// "Copy event" from the edit form: a new event prefilled with this one's
+  /// details (saved as a separate event, the original stays untouched).
+  final PetEvent? copyFrom;
   final String? preselectedPetId;
   final DateTime? preselectedDate;
 
@@ -59,7 +67,15 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
   final _productCtrl = TextEditingController();
   final _diseaseCtrl = TextEditingController();
   final _notesCtrl = TextEditingController();
+  final _clinicCtrl = TextEditingController();
+  final _clinicFocusNode = FocusNode();
+  final _visitReasonCtrl = TextEditingController();
+  final _recommendationsCtrl = TextEditingController();
+  final _medicationsGivenCtrl = TextEditingController();
   final _productFocusNode = FocusNode();
+
+  /// New event added as already done (at the picked date and time).
+  bool _markDone = false;
 
   EventType _type = EventType.vet;
   DateTime _date = DateTime.now();
@@ -137,6 +153,105 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
 
   bool get _hasDisease => _type == EventType.vaccination;
 
+  bool get _hasVisitDetails => _type == EventType.vet;
+
+  /// Reason, recommendations and medications given describe one visit. A
+  /// fixed series keeps one document for all its visits, so there they
+  /// would show on every past and future occurrence – not offered (the
+  /// clinic, the same for the whole series, is).
+  bool get _hasVisitOutcome =>
+      _hasVisitDetails && _recurrence?.type != RecurrenceType.fixed;
+
+  /// "Already done" switched on/off. Done means it happened – a future date
+  /// or time (the default for a new event is a couple of hours ahead) moves
+  /// to now. A one-off event's reminder field is hidden (not cleared, so it
+  /// comes back when switched off) and not saved.
+  void _onMarkDoneChanged(bool value) {
+    setState(() {
+      _markDone = value;
+      if (!value) {
+        // Switched off again – bring back the date/time it moved (unless the
+        // user has picked another one since).
+        final snapped = _snappedFrom;
+        if (snapped != null &&
+            _date == snapped.snappedDate &&
+            _time == snapped.snappedTime) {
+          _date = snapped.date;
+          _time = snapped.time;
+        }
+        _snappedFrom = null;
+        return;
+      }
+      final now = DateTime.now();
+      final picked = DateTime(
+          _date.year, _date.month, _date.day, _time.hour, _time.minute);
+      if (picked.isAfter(now)) {
+        final date = DateTime(now.year, now.month, now.day);
+        final time = TimeOfDay(hour: now.hour, minute: now.minute);
+        _snappedFrom = (
+          date: _date,
+          time: _time,
+          snappedDate: date,
+          snappedTime: time,
+        );
+        _date = date;
+        _time = time;
+      }
+    });
+  }
+
+  /// The date/time "already done" moved to now, and what it moved them to.
+  ({DateTime date, TimeOfDay time, DateTime snappedDate, TimeOfDay snappedTime})?
+      _snappedFrom;
+
+  /// Opens a new-event form prefilled with what this form shows (edits
+  /// included – the original is not saved), in place of the edit form, so
+  /// saving the copy returns to the original's screen.
+  void _copy() {
+    final source = _event;
+    if (source == null) return;
+    var dateTime =
+        DateTime(_date.year, _date.month, _date.day, _time.hour, _time.minute);
+    final rec = _recurrence;
+    // A fixed series copied with its start date unchanged would start where
+    // the original did, maybe months ago, with every past dose overdue –
+    // start on the day of the occurrence the form was opened from (or the
+    // next one), at the time the form shows (it may have been edited).
+    final sameStartDay = _date.year == source.dateTime.year &&
+        _date.month == source.dateTime.month &&
+        _date.day == source.dateTime.day;
+    if (source.isTemplate && rec != null && sameStartDay) {
+      final now = DateTime.now();
+      final day = widget.occurrenceAt ??
+          rec.nextOccurrenceFrom(
+            templateDateTime: source.dateTime,
+            from: DateTime(now.year, now.month, now.day),
+          );
+      if (day != null) {
+        dateTime =
+            DateTime(day.year, day.month, day.day, _time.hour, _time.minute);
+      }
+    }
+    final copy = PetEvent(
+      id: '',
+      userId: source.userId,
+      petId: _selectedPetId,
+      title: _titleCtrl.text,
+      type: _type,
+      dateTime: dateTime,
+      notes: _notesCtrl.text,
+      reminderMinutes: _reminderMinutes,
+      recurrence: rec,
+      product: _hasProduct ? _productCtrl.text : null,
+      disease: _hasDisease ? _diseaseCtrl.text : null,
+      // The clinic is copied; one visit's outcome (reason, recommendations,
+      // medications given) belongs to the visit that happened, not the copy.
+      clinic: _hasVisitDetails ? _clinicCtrl.text : null,
+      assigneeId: _assigneeId,
+    );
+    context.pushReplacement(AppRoutes.eventAdd, extra: copy);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -144,6 +259,12 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
     _selectedPetId = widget.preselectedPetId;
     if (widget.initialEvent != null) {
       _populateFromEvent(widget.initialEvent!);
+    } else if (widget.copyFrom != null) {
+      _populateFromEvent(widget.copyFrom!);
+      // A new event – nothing to edit or delete; "no pet" of a copied
+      // personal event must not be replaced by the remembered pet.
+      _event = null;
+      _petChosenByUser = true;
     } else {
       _applyNewEventDefaults();
     }
@@ -195,6 +316,10 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
     _notesCtrl.text = event.notes ?? '';
     _productCtrl.text = event.product ?? '';
     _diseaseCtrl.text = event.disease ?? '';
+    _clinicCtrl.text = event.clinic ?? '';
+    _visitReasonCtrl.text = event.visitReason ?? '';
+    _recommendationsCtrl.text = event.recommendations ?? '';
+    _medicationsGivenCtrl.text = event.medicationsGiven ?? '';
     _type = event.type;
     _date = event.dateTime;
     _time = TimeOfDay.fromDateTime(event.dateTime);
@@ -210,6 +335,11 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
     _productCtrl.dispose();
     _diseaseCtrl.dispose();
     _notesCtrl.dispose();
+    _clinicCtrl.dispose();
+    _clinicFocusNode.dispose();
+    _visitReasonCtrl.dispose();
+    _recommendationsCtrl.dispose();
+    _medicationsGivenCtrl.dispose();
     _productFocusNode.dispose();
     _petRowScroll.dispose();
     super.dispose();
@@ -236,17 +366,41 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
     }
     setState(() => _showValidationError = false);
 
-    setState(() => _loading = true);
-    var synced = true;
-    final repo = ref.read(eventRepositoryProvider);
     final dateTime = DateTime(
       _date.year, _date.month, _date.day, _time.hour, _time.minute,
     );
+    final markDone = _markDone && !_isEditing;
+    if (markDone && dateTime.isAfter(DateTime.now())) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(l10n.eventDoneAtFuture),
+        behavior: SnackBarBehavior.floating,
+      ));
+      return;
+    }
+    // A done one-off event has nothing to remind of; a series keeps the
+    // reminder for its next occurrences.
+    final reminderMinutes =
+        markDone && _recurrence == null ? null : _reminderMinutes;
+
+    setState(() => _loading = true);
+    var synced = true;
+    final repo = ref.read(eventRepositoryProvider);
     final title = InputSanitizer.sanitize(_titleCtrl.text, maxLength: 100) ??
         _type.label(l10n);
     final product = InputSanitizer.sanitize(_productCtrl.text, maxLength: 100);
     final disease = InputSanitizer.sanitize(_diseaseCtrl.text, maxLength: 100);
     final notes = InputSanitizer.sanitize(_notesCtrl.text, maxLength: 1000);
+    // Visit details only for a vet visit (kept in the fields while the type
+    // is switched back and forth, but not saved with another type).
+    String? visitField(TextEditingController c) => _hasVisitOutcome
+        ? InputSanitizer.sanitize(c.text, maxLength: 1000)
+        : null;
+    final clinic = _hasVisitDetails
+        ? InputSanitizer.sanitize(_clinicCtrl.text, maxLength: 100)
+        : null;
+    final visitReason = visitField(_visitReasonCtrl);
+    final recommendations = visitField(_recommendationsCtrl);
+    final medicationsGiven = visitField(_medicationsGivenCtrl);
 
     try {
       if (_isEditing) {
@@ -260,6 +414,10 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
             recurrence: _recurrence,
             product: product,
             disease: disease,
+            clinic: clinic,
+            visitReason: visitReason,
+            recommendations: recommendations,
+            medicationsGiven: medicationsGiven,
             petId: _selectedPetId,
             assigneeId: _assigneeToSave,
           ), original: _event));
@@ -271,11 +429,17 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
           type: _type,
           dateTime: dateTime,
           notes: notes,
-          reminderMinutes: _reminderMinutes,
+          reminderMinutes: reminderMinutes,
           recurrence: _recurrence,
           product: product,
           disease: disease,
+          clinic: clinic,
+          visitReason: visitReason,
+          recommendations: recommendations,
+          medicationsGiven: medicationsGiven,
           assigneeId: _assigneeToSave,
+          isDone: markDone,
+          doneAt: markDone ? dateTime : null,
         ));
       }
       if (!synced && mounted) {
@@ -286,7 +450,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
       }
       // The event has a reminder, but permission was (permanently) revoked –
       // the reminder won't appear, so direct the user to settings.
-      if (mounted && _reminderMinutes != null) {
+      if (mounted && reminderMinutes != null) {
         final status = await Permission.notification.status;
         if (status.isPermanentlyDenied) await _promptNotificationSettings();
       }
@@ -419,6 +583,30 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
     }
   }
 
+  /// Clinic suggestions: the admin clinic database first, then the clinics
+  /// the user saved visits with, then any seen in recent events (e.g. a
+  /// co-owner's) – each name once, compared like products.
+  static List<String> _clinicSuggestions(List<VetClinic> database,
+      List<String> remembered, List<PetEvent> events) {
+    final seen = <String>{};
+    final result = <String>[];
+    void add(String? name) {
+      final trimmed = name?.trim() ?? '';
+      if (trimmed.isNotEmpty && seen.add(normalizeProductName(trimmed))) {
+        result.add(trimmed);
+      }
+    }
+
+    for (final p in database) {
+      add(p.name);
+    }
+    remembered.forEach(add);
+    for (final e in events) {
+      if (e.type == EventType.vet) add(e.clinic);
+    }
+    return result;
+  }
+
   static bool _isSharedType(EventType t) =>
       t == EventType.medication || t == EventType.deworming;
 
@@ -486,17 +674,31 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
             : (ref.watch(productsByTypeProvider(_type)).valueOrNull ?? <ProductEntry>[]))
         : <ProductEntry>[];
     final productMap = _buildProductMap(allEvents, _type, dbProducts);
+    final clinics = _hasVisitDetails
+        ? _clinicSuggestions(
+            ref.watch(vetClinicsProvider).valueOrNull ?? const <VetClinic>[],
+            ref.watch(rememberedVetClinicsProvider).valueOrNull ?? const [],
+            allEvents,
+          )
+        : const <String>[];
 
     return Scaffold(
       appBar: GradientAppBar(
         title: Text(
             _isEditing ? l10n.eventFormEditTitle : l10n.eventFormAddTitle),
         actions: [
-          if (_isEditing)
+          if (_isEditing) ...[
+            IconButton(
+              icon: const Icon(Icons.content_copy_outlined),
+              tooltip: l10n.eventCopy,
+              onPressed: _copy,
+            ),
             IconButton(
               icon: const Icon(Icons.delete_outlined),
+              tooltip: l10n.commonDelete,
               onPressed: () => _confirmDelete(context, l10n),
             ),
+          ],
         ],
       ),
       body: SafeArea(
@@ -658,6 +860,36 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
               const SizedBox(height: 16),
             ],
 
+            // Vet visit details
+            if (_hasVisitDetails) ...[
+              ProductAutocompleteField(
+                controller: _clinicCtrl,
+                focusNode: _clinicFocusNode,
+                label: l10n.eventFieldClinic,
+                productMap: {for (final c in clinics) c: null},
+                showAllWhenEmpty: true,
+                textCapitalization: TextCapitalization.words,
+                onSelected: (_) {},
+              ),
+              const SizedBox(height: 16),
+              if (_hasVisitOutcome)
+                for (final (ctrl, label) in [
+                  (_visitReasonCtrl, l10n.eventFieldVisitReason),
+                  (_recommendationsCtrl, l10n.eventFieldRecommendations),
+                  (_medicationsGivenCtrl, l10n.eventFieldMedicationsGiven),
+                ]) ...[
+                  TextFormField(
+                    controller: ctrl,
+                    minLines: 1,
+                    maxLines: 4,
+                    maxLength: 1000,
+                    textCapitalization: TextCapitalization.sentences,
+                    decoration: InputDecoration(labelText: label),
+                  ),
+                  const SizedBox(height: 16),
+                ],
+            ],
+
             // Date
             _PickerField(
               label: l10n.eventFieldDate,
@@ -682,13 +914,27 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
               value: _time.format(context),
               icon: Icons.access_time_outlined,
               onTap: () async {
-                final picked = await _showWheelTimePicker(context, _time);
+                final picked = await showWheelTimePicker(context, _time);
                 if (picked != null) setState(() => _time = picked);
               },
             ),
             const SizedBox(height: 16),
 
-            // Reminder
+            // Already done (new events only) – recorded afterwards.
+            if (!_isEditing) ...[
+              SwitchListTile(
+                value: _markDone,
+                onChanged: _onMarkDoneChanged,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                secondary: const Icon(Icons.check_circle_outline),
+                title: Text(l10n.eventAlreadyDone),
+                subtitle: _markDone ? Text(l10n.eventAlreadyDoneHint) : null,
+              ),
+              const SizedBox(height: 8),
+            ],
+
+            // Reminder – a done one-off event has nothing to remind of.
+            if (!(_markDone && _recurrence == null)) ...[
             DropdownButtonFormField<int?>(
               value: _reminderMinutes,
               borderRadius: BorderRadius.circular(16),
@@ -711,6 +957,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
               onChanged: (v) => _onReminderChanged(v),
             ),
             const SizedBox(height: 16),
+            ],
 
             // Notes
             TextFormField(
@@ -789,52 +1036,6 @@ class _PickerField extends StatelessWidget {
     );
   }
 }
-
-Future<TimeOfDay?> _showWheelTimePicker(
-    BuildContext context, TimeOfDay initial) async {
-  TimeOfDay result = initial;
-  final confirmed = await showModalBottomSheet<bool>(
-    context: context,
-    builder: (ctx) {
-      return SafeArea(
-        child: SizedBox(
-          height: 260,
-          child: Column(
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(ctx, false),
-                    child: Text(MaterialLocalizations.of(context).cancelButtonLabel),
-                  ),
-                  TextButton(
-                    onPressed: () => Navigator.pop(ctx, true),
-                    child: Text(MaterialLocalizations.of(context).okButtonLabel),
-                  ),
-                ],
-              ),
-              Expanded(
-                child: CupertinoDatePicker(
-                  mode: CupertinoDatePickerMode.time,
-                  use24hFormat: true,
-                  initialDateTime: DateTime(
-                    2000, 1, 1, initial.hour, initial.minute),
-                  onDateTimeChanged: (dt) {
-                    result = TimeOfDay(hour: dt.hour, minute: dt.minute);
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    },
-  );
-  return confirmed == true ? result : null;
-}
-
-/// "Product" field with suggestions from history.
 
 class _FieldLabel extends StatelessWidget {
   const _FieldLabel(this.text);
