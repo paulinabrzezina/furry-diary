@@ -19,6 +19,7 @@ import '../../../shared/widgets/grouped_card.dart';
 import '../data/admin_providers.dart';
 import '../data/admin_repository.dart';
 import '../domain/i_admin_repository.dart';
+import '../domain/test_accounts.dart';
 
 class AdminScreen extends ConsumerWidget {
   const AdminScreen({super.key});
@@ -107,8 +108,12 @@ class AdminScreen extends ConsumerWidget {
                 child: Center(child: CircularProgressIndicator()),
               ),
               error: (e, _) => ErrorView(error: e),
+              // Google's pre-launch report robots are left out.
               data: (users) => GroupCard(
-                children: [for (final u in users) _UserTile(user: u)],
+                children: [
+                  for (final u in users)
+                    if (!isTestLabAccount(u.email)) _UserTile(user: u),
+                ],
               ),
             ),
           ],
