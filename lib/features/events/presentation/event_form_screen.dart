@@ -688,6 +688,16 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
             allEvents,
           )
         : const <String>[];
+    // "Medications given" suggests the medication database and the
+    // medication/deworming history – the products a medication event offers.
+    final medicationSuggestions = _hasVisitOutcome
+        ? _buildProductMap(
+            allEvents,
+            EventType.medication,
+            ref.watch(sharedMedicationProductsProvider).valueOrNull ??
+                <ProductEntry>[],
+          ).keys.toList()
+        : const <String>[];
 
     return Scaffold(
       appBar: GradientAppBar(
@@ -886,14 +896,21 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
                   (_medicationsGivenCtrl, l10n.eventFieldMedicationsGiven),
                   (_proceduresPerformedCtrl, l10n.eventFieldProceduresPerformed),
                 ]) ...[
-                  TextFormField(
-                    controller: ctrl,
-                    minLines: 1,
-                    maxLines: 4,
-                    maxLength: 1000,
-                    textCapitalization: TextCapitalization.sentences,
-                    decoration: InputDecoration(labelText: label),
-                  ),
+                  if (ctrl == _medicationsGivenCtrl)
+                    MultiProductAutocompleteField(
+                      controller: ctrl,
+                      label: label,
+                      products: medicationSuggestions,
+                    )
+                  else
+                    TextFormField(
+                      controller: ctrl,
+                      minLines: 1,
+                      maxLines: 4,
+                      maxLength: 1000,
+                      textCapitalization: TextCapitalization.sentences,
+                      decoration: InputDecoration(labelText: label),
+                    ),
                   const SizedBox(height: 16),
                 ],
             ],

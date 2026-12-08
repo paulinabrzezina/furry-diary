@@ -47,7 +47,8 @@ async function user(name, email) {
   await u.reload();
   await u.getIdToken(true);
   await setDoc(doc(db, "users", u.uid),
-      {email, role: "user", locale: "pl", dataMigratedV2: true});
+      {email, role: "user", locale: "pl", dataMigratedV2: true,
+        createdAt: Timestamp.now()});
   return {db, uid: u.uid, fns};
 }
 
@@ -160,6 +161,33 @@ await fetch(`http://127.0.0.1:8080/v1/projects/${PROJECT}/databases/` +
     privacyPolicyUrl: {stringValue: "https://example.com/polityka-prywatnosci"},
     minVersionCode: {integerValue: "0"},
   }}),
+});
+
+// Ala is an admin (admin panel: products, clinics) and the databases have a
+// few entries, so the suggestions can be tried out. Written as "owner" too.
+async function ownerWrite(path, fields) {
+  await fetch(`http://127.0.0.1:8080/v1/projects/${PROJECT}/databases/` +
+      `(default)/documents/${path}?` +
+      Object.keys(fields).map((f) => `updateMask.fieldPaths=${f}`).join("&"), {
+    method: "PATCH",
+    headers: {"Content-Type": "application/json",
+      "Authorization": "Bearer owner"},
+    body: JSON.stringify({fields}),
+  });
+}
+const str = (s) => ({stringValue: s});
+await ownerWrite(`users/${ala.uid}`, {role: str("admin")});
+for (const [id, name, type] of [
+  ["metacam", "Metacam", "medication"],
+  ["bravecto", "Bravecto", "medication"],
+  ["milbemax", "Milbemax", "deworming"],
+]) {
+  await ownerWrite(`products/${id}`, {name: str(name), type: str(type)});
+}
+await ownerWrite("clinics/animal-care", {
+  name: str("Przychodnia Weterynaryjna Animal Care"),
+  street: str("ul. Zwycięstwa 10"), postalCode: str("44-100"),
+  city: str("Gliwice"), phone: str("32 230 10 20"),
 });
 
 await httpsCallable(bob.fns, "invitePetCoOwner")(

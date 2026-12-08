@@ -65,7 +65,9 @@ void main() {
 
   /// Opens [screen] pushed over a blank home page (so it can pop).
   Future<void> open(WidgetTester tester, Widget Function() screen,
-      {PetEvent? stored, List<VetClinic> clinics = const []}) async {
+      {PetEvent? stored,
+      List<VetClinic> clinics = const [],
+      List<ProductEntry> medications = const []}) async {
     if (stored != null) {
       await events().doc(stored.id).set(stored.toFirestore());
     }
@@ -105,7 +107,7 @@ void main() {
             .overrideWith((ref, type) => Stream.value(const <ProductEntry>[])),
         vetClinicsProvider.overrideWith((ref) => Stream.value(clinics)),
         sharedMedicationProductsProvider
-            .overrideWith((ref) => Stream.value(const <ProductEntry>[])),
+            .overrideWith((ref) => Stream.value(medications)),
       ],
       child: MaterialApp.router(
         routerConfig: router,
@@ -208,6 +210,23 @@ void main() {
       expect(find.text('Reason for the visit'), findsNothing);
       expect(find.text('Recommendations'), findsNothing);
       expect(find.text('Medications given'), findsNothing);
+    });
+
+    testWidgets('"medications given" suggests the medication database',
+        (tester) async {
+      await open(tester, () => const EventFormScreen(), medications: const [
+        ProductEntry(id: 'm1', name: 'Bravecto', type: EventType.medication),
+        ProductEntry(id: 'm2', name: 'Metacam', type: EventType.medication),
+      ]);
+      final field = find.widgetWithText(TextFormField, 'Medications given');
+      await scrollTo(tester, field);
+      await tester.tap(field);
+      // A second medication after a dose with a decimal comma.
+      await tester.enterText(field, 'Metacam 0,5 ml, bra');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Bravecto'));
+      await tester.pumpAndSettle();
+      expect(find.text('Metacam 0,5 ml, Bravecto'), findsOneWidget);
     });
 
     testWidgets('saved with a new visit', (tester) async {

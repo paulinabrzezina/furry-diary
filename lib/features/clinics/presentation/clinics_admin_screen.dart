@@ -184,8 +184,11 @@ class _ClinicDialogState extends ConsumerState<_ClinicDialog> {
     super.dispose();
   }
 
-  /// Another clinic with the same name (case and spacing ignored).
+  /// Another clinic with the same name (case and spacing ignored). Not while
+  /// saving: Firestore adds the new clinic to the list at once, before the
+  /// server confirms – it flashed "already exists" at its own name.
   bool get _duplicate {
+    if (_saving) return false;
     final key = normalizeProductName(_name.text);
     if (key.isEmpty) return false;
     final clinics = ref.watch(vetClinicsProvider).valueOrNull ?? const [];

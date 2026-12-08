@@ -345,8 +345,11 @@ mixin _ProductSaveMixin<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   TextEditingController get _nameCtrl;
 
   /// Whether the typed name already exists in [type]'s pool. The admin list
-  /// is open behind the dialog, so the products are already loaded.
+  /// is open behind the dialog, so the products are already loaded. Not
+  /// while saving: Firestore adds the new product to the list at once, before
+  /// the server confirms – it flashed "already exists" at its own name.
   bool _isDuplicate(EventType type, {String? exceptId}) {
+    if (_loading) return false;
     final products = ref.watch(allProductsProvider).valueOrNull ?? const [];
     return findDuplicateProduct(products,
             name: _nameCtrl.text, type: type, exceptId: exceptId) !=
