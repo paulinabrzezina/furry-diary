@@ -8,7 +8,7 @@ A pet health diary for Android, built with **Flutter** and **Firebase**. Keep ve
   <img src="readme/calendar.png" width="220" alt="Calendar">
 </p>
 
-> **Status:** in Google Play closed testing.
+> **Status:** published on [Google Play](https://play.google.com/store/apps/details?id=pl.furrydiary.app).
 > 🎬 **Demo video:** _link_
 
 ## Features
@@ -68,7 +68,7 @@ Design decisions worth a look:
 
 ## Tests
 
-- **~290 Flutter tests** – repositories, recurrence logic, reminder sync, calendar sync, migration, the offline photo queue, widgets (including offline saving).
+- **~450 Flutter tests** – repositories, recurrence logic, reminder sync, calendar sync, migration, the offline photo queue, widgets (including offline saving).
 - **~100 backend tests** – Firestore and Storage security rules, end-to-end sharing and account deletion flows on the Firebase emulators, plus Cloud Functions logic.
 
 ```bash
@@ -101,8 +101,9 @@ See [SETUP.md](SETUP.md) for the full Firebase setup.
 1. **Bump the version** in `pubspec.yaml` (`version: <name>+<code>`). The number after `+` is the Android `versionCode`. It must be higher than every build already uploaded to Play Console, or the upload is rejected.
 2. **Check**: `flutter analyze` and `flutter test`.
 3. **Build** with `./build_release.sh` – never a plain `flutter build`. The script obfuscates the Dart code and uploads the debug symbols to Crashlytics; without them, stack traces from testers are unreadable. Output: `build/app/outputs/bundle/release/app-release.aab`.
-4. **Upload** in Play Console: *Testing → Closed testing → Create new release*, add the `.aab` and release notes, and send it for review.
-5. **Force the update (optional)**, only *after* Google approves the release and it is live in the store: set *Admin panel → Minimum version code* to the new `versionCode`. Older versions then show the "Update required" screen at once. Setting it earlier would lock users out, because the store wouldn't have the new version yet.
+4. **Test first** in Play Console: *Testing → Closed testing → Create new release*, add the `.aab` and release notes (pl-PL and en-US), and send it for review. Once approved, check it on a phone.
+5. **Promote to production**: promote the tested closed-testing release to *Production* (optionally as a staged rollout to a percentage of users). Every production update goes through Google's review.
+6. **Force the update (optional)**, only *after* the production release is approved, live and rolled out to 100 %: set *Admin panel → Minimum version code* to the new `versionCode`. Older versions then show the "Update required" screen at once. Setting it earlier (or during a staged rollout) would lock users out with nothing to update to.
 
 Backend changes (`functions/`, `firestore.rules`, `storage.rules`) are deployed separately with `firebase deploy` and are not part of the app release.
 
