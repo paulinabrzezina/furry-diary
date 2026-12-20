@@ -9,7 +9,6 @@ A pet health diary for Android, built with **Flutter** and **Firebase**. Keep ve
 </p>
 
 > **Status:** published on [Google Play](https://play.google.com/store/apps/details?id=pl.furrydiary.app).
-> 🎬 **Demo video:** _link_
 
 ## Features
 
