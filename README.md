@@ -110,3 +110,7 @@ Backend changes (`functions/`, `firestore.rules`, `storage.rules`) are deployed 
 ## Crash reporting
 
 Crashlytics is enabled in release builds only (not in debug or emulator runs). Each report includes the device model, Android version, app version and the signed-in user's uid. Uncaught errors are reported automatically. Caught errors that end with an error message for the user go through `reportError()` (`lib/core/services/error_reporter.dart`). Network errors (offline) are deliberately not reported. Reports are under *Firebase console → Crashlytics*; crashes and ANRs are also in *Play Console → Android vitals*.
+
+## License
+
+Copyright © 2026 Paulina Brzezina. All rights reserved. The source code is published for viewing only – see [LICENSE](LICENSE).
